@@ -132,6 +132,71 @@ html[data-place="lane"] .drum-dock > div { left: auto; right: 64px; }
 }
 @keyframes breathe { 50% { transform: translateY(1.5px); } }
 
+/* ---- Studio chrome ----
+   The header and the bottom bar have known heights, so focus scrolling, toasts and the booth's one-screen layout can
+   all keep clear of them. On a short screen (a laptop at 549 px, a phone on its side) the four steps move up into the
+   title row and the bottom bar slims down, which gives the work about 76 px back. */
+:root { --studio-head: 112px; --studio-bar: 80px; --strip-h: 140px; }
+@media (max-height: 640px) { :root { --studio-head: 60px; --studio-bar: 60px; } }
+.steps-compact { display: none; }
+.sign-short { display: none; }
+@media (max-width: 399px) { .sign-long { display: none; } .sign-short { display: inline; } }
+@media (max-height: 640px) {
+  .steps-full { display: none; }
+  .steps-compact { display: flex; gap: 4px; flex-shrink: 0; }
+  .short-hide { display: none !important; }
+  .studio-bar > div { min-height: 56px !important; padding-top: 4px !important; padding-bottom: 4px !important; }
+  .studio-bar .tin-btn { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+  html[data-place="parchi"] .drum-dock, html[data-place="board"] .drum-dock, html[data-place="press"] .drum-dock { transform: scale(.6); transform-origin: bottom left; bottom: 4px; }
+}
+@media (max-height: 640px) and (max-width: 640px) { .steps-compact .step-verb { display: none; } }
+
+/* Toasts: above the lane's floor, but in the studio just under the header, never over Chalao or the timeline */
+.dh-toast { bottom: 150px; }
+html[data-place="parchi"] .dh-toast, html[data-place="board"] .dh-toast,
+html[data-place="booth"] .dh-toast, html[data-place="press"] .dh-toast { top: calc(var(--studio-head) + 10px); bottom: auto; }
+
+/* Keyboard focus never lands behind the sticky header, the bottom bar, or the booth's reel strip */
+html[data-place="parchi"], html[data-place="board"], html[data-place="press"] {
+  scroll-padding-top: calc(var(--studio-head) + 8px); scroll-padding-bottom: calc(var(--studio-bar) + 16px);
+}
+html[data-place="booth"] { scroll-padding-top: calc(var(--studio-head) + 8px); scroll-padding-bottom: calc(var(--strip-h) + 20px); }
+html[data-place="parchi"] main :is(input, button, select, textarea, a, [tabindex]),
+html[data-place="board"] main :is(input, button, select, textarea, a, [tabindex]),
+html[data-place="press"] main :is(input, button, select, textarea, a, [tabindex]) {
+  scroll-margin-top: calc(var(--studio-head) + 8px); scroll-margin-bottom: calc(var(--studio-bar) + 16px);
+}
+
+/* The booth is one screen: stage, controls and looks share what the header and the strip leave, nothing scrolls.
+   Upright, the controls sit under the stage; on a wide screen they move to a column beside it, and the inspector
+   gets its own column from 1024 px. */
+.booth { display: flex; flex-direction: column; height: calc(100svh - var(--studio-head) - var(--strip-h)); overflow: hidden; }
+.booth-grid {
+  flex: 1 1 auto; min-height: 0; width: 100%; max-width: 1240px; margin: 0 auto; padding: 8px 12px 10px;
+  display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
+}
+.booth-side { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.booth-insp { display: none; }
+@media (min-width: 720px) and (orientation: landscape) {
+  .booth-grid { grid-template-columns: minmax(0, 1fr) 248px; grid-template-rows: minmax(0, 1fr); }
+  .booth-side { justify-content: center; overflow-y: auto; min-height: 0; }
+  .booth-side .style-row { overflow: visible; }
+  .booth-side .style-row-in { flex-wrap: wrap; min-width: 0; }
+}
+@media (min-width: 1024px) and (orientation: landscape) {
+  .booth-grid { grid-template-columns: minmax(0, 1fr) 248px 300px; }
+  .booth-insp { display: block; overflow-y: auto; min-height: 0; }
+  .booth-insp-chip { display: none; }
+}
+
+/* A poster on the wall is never taller than the room between the header and the bottom bar */
+.poster-frame { width: min(100%, calc((100svh - var(--studio-head) - var(--studio-bar) - 96px) * var(--ar, .5625))); margin-inline: auto; }
+
+/* Banao: on a wide screen the drummer steps up so the chit visibly lands in his dhol */
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+  html:not(.calm).folding .drum-dock { transform: scale(1.8); transform-origin: bottom left; transition: transform .22s cubic-bezier(.3,.7,.4,1); }
+}
+
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
@@ -139,3 +204,10 @@ html.calm *, html.calm *::before, html.calm *::after { transition-duration: 200m
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-duration: 200ms !important; }
 }
+
+/* The headline's kites: a slow two-step sway, off in calm mode */
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.calm) .kites .kite-a { animation: kite-sway 3.2s steps(4) infinite alternate; transform-box: fill-box; transform-origin: 50% 100%; }
+  html:not(.calm) .kites .kite-b { animation: kite-sway 2.6s steps(4) infinite alternate-reverse; transform-box: fill-box; transform-origin: 50% 100%; }
+}
+@keyframes kite-sway { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }

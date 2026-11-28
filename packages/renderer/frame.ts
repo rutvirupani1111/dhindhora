@@ -1,9 +1,9 @@
 import type { Doc, Scene, StyleId } from "./core";
-import { easeInOut, fnv1a, mulberry32, clamp } from "./core";
+import { RENDERERS, easeInOut, fnv1a, mulberry32, clamp } from "./core";
 import { dims, layoutScene, safeArea, type Measure } from "./layout";
 import { SCENES, background, border, type Assets, type Ctx, type R } from "./scenes";
 import { palette, STYLES } from "./styles";
-import { RENDERER_VERSION } from "./core";
+
 
 export const TRANSITION_MS = 400;
 
@@ -26,7 +26,7 @@ export function drawSceneLocal(ctx: Ctx, doc: Doc, scene: Scene, localMs: number
   const [W, H] = dims(doc.aspect);
   const st = o.styleOverride || scene.style || doc.style;
   let lock = scene.lock;
-  if (!lock || lock.rv !== RENDERER_VERSION || lock.style !== st || lock.aspect !== doc.aspect) {
+  if (!lock || !RENDERERS.includes(lock.rv) || lock.style !== st || lock.aspect !== doc.aspect) {
     lock = layoutScene({ ...scene, style: st }, doc, o.measure, 0);
   }
   const R: R = {

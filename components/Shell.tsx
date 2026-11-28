@@ -9,6 +9,7 @@ type Ctx = {
   announce: (s: string) => void;
   drum: DrumState; setDrum: (s: DrumState, chit?: string) => void; beat: () => void;
   toast: (msg: string, action?: { label: string; run: () => void }) => void;
+  clearToast: () => void;
 };
 const C = createContext<Ctx | null>(null);
 export const useShell = () => useContext(C)!;
@@ -41,7 +42,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const announce = useCallback((s: string) => { setMsg(""); requestAnimationFrame(() => setMsg(s)); }, []);
   const setDrum = useCallback((s: DrumState, c?: string) => {
     setDrumS(s); setChit(c ?? null);
-    const names: Record<DrumState, string> = { idle: "", drum: "Dhol baj raha hai: video ban rahi hai", beat: "Dhol pe teen thaap", nod: "Bhej diya", shrug: "Phone pe rakh liya, net aate hi bhej denge", wave: "Chhap gaya" };
+    const names: Record<DrumState, string> = { idle: "", drum: "Dhol baj raha hai: video ban rahi hai", beat: "Dhol pe teen thaap", nod: "Bhej diya", shrug: "Yahin rakh liya, net aate hi bhej denge", wave: "Chhap gaya" };
     if (names[s]) announce(c || names[s]);
   }, [announce]);
   const beat = useCallback(() => setBeatN((n) => n + 1), []);
@@ -51,10 +52,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
     announce(m);
     tRef.current = window.setTimeout(() => setToast(null), 6000);
   }, [announce]);
+  const clearToast = useCallback(() => { window.clearTimeout(tRef.current); setToast(null); }, []);
 
   const value = useMemo<Ctx>(() => ({
-    lang, setLang, t: (k) => STRINGS[k][lang], calm, setCalm, announce, drum, setDrum, beat, toast,
-  }), [lang, setLang, calm, setCalm, announce, drum, setDrum, beat, toast]);
+    lang, setLang, t: (k) => STRINGS[k][lang], calm, setCalm, announce, drum, setDrum, beat, toast, clearToast,
+  }), [lang, setLang, calm, setCalm, announce, drum, setDrum, beat, toast, clearToast]);
 
   return (
     <C.Provider value={value}>
@@ -62,9 +64,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <Drummer state={drum} chit={chit} calm={calm} beatSignal={beatN} />
       <div aria-live="polite" role="status" className="sr-only">{msg}</div>
       {toastS && (
-        <div key={toastS.id} className="fixed left-1/2 -translate-x-1/2 bottom-[150px] z-50 flex items-center gap-3 bg-kohl text-chai px-4 py-2 border-2 border-chai max-w-[92vw]" style={{ boxShadow: "4px 4px 0 var(--haldi)" }}>
+        // in the studio it sits under the header (see .dh-toast), never over Chalao or the video; only its button takes taps
+        <div key={toastS.id} className="dh-toast fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-kohl text-chai px-4 py-2 border-2 border-chai max-w-[92vw] pointer-events-none" style={{ boxShadow: "4px 4px 0 var(--haldi)" }}>
           <span>{toastS.msg}</span>
-          {toastS.action && <button className="tin-btn" onClick={() => { toastS.action!.run(); setToast(null); }}>{toastS.action.label}</button>}
+          {toastS.action && <button className="tin-btn pointer-events-auto shrink-0" onClick={() => { toastS.action!.run(); setToast(null); }}>{toastS.action.label}</button>}
         </div>
       )}
     </C.Provider>

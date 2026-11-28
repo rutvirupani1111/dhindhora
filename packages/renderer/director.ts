@@ -1,6 +1,6 @@
 // The director: a pure, deterministic function from a brief and a take number to a storyboard. No AI.
 import type { Brief, Doc, Scene, SceneType } from "./core";
-import { canonicalJSON, fnv1a, hasDeva, mulberry32 } from "./core";
+import { canonicalJSON, fnv1a, hasDeva, mulberry32, photoKey } from "./core";
 
 const OFFER_RE = /\d+\s*%|₹\s*\d+|rs\.?\s*\d+|\boff\b|sale|offer|छूट|ऑफ़र/i;
 const ONLINE_RE = /\b(app|website|online|order)\b|ऐप|वेबसाइट|ऑनलाइन/i;
@@ -31,6 +31,8 @@ export function director(brief: Brief, seed: number, lengthSec: Doc["lengthSec"]
       if (hit) beats.push({ type: "shutter", source: ["points." + hit.id], variant: 1 });
     }
   }
+  // product photos come right after the hook and the offer: show the thing, then talk about it
+  (brief.photos || []).slice(0, 3).forEach((ph, i) => beats.push({ type: "photo", source: [photoKey(ph.hash)], optional: i === 0 ? undefined : i === 1 ? 3 : 2 }));
   if (ONLINE_RE.test(brief.oneLiner)) beats.push({ type: "phone", source: ["oneLiner", ...brief.points.map((p) => "points." + p.id)], optional: 3 });
   // points
   const pts = brief.points.filter((p) => p.text.trim());
@@ -89,8 +91,9 @@ function naturalMs(s: Scene, b: Brief, idx: number, n: number) {
   else if (s.type === "kite" || s.type === "magazine") txt = s.source.map((r) => b.points.find((p) => "points." + p.id === r)?.text || "").join(" ");
   else if (s.type === "end") txt = [b.cta.text, b.cta.phone, b.cta.address, b.name].filter(Boolean).join(" ");
   else if (s.type === "phone") txt = b.oneLiner;
+  else if (s.type === "photo") txt = "";
   else txt = s.source.join(" ");
-  const floor = s.type === "magazine" ? 800 * s.source.length : s.type === "kite" ? 1800 : 1200;
+  const floor = s.type === "magazine" ? 800 * s.source.length : s.type === "kite" ? 1800 : s.type === "photo" ? 2400 : 1200;
   let ms = readMs(txt) + floor;
   if (idx === 0) ms = Math.max(ms, 1600);
   if (idx === n - 1) ms = Math.max(ms, 2500);

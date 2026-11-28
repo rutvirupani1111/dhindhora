@@ -9,7 +9,7 @@ import { STYLES } from "@/packages/renderer/styles";
 import { coverTime } from "@/packages/renderer/frame";
 import { loadStyleFonts } from "@/lib/client/fonts";
 import { idb } from "@/lib/client/idb";
-import { blankDoc } from "@/lib/client/newdoc";
+import { blankDoc, newProjectId } from "@/lib/client/newdoc";
 import { reshuffle } from "@/lib/client/edit";
 import { eq, useStudio } from "@/lib/client/store";
 import { DocCanvas } from "../DocCanvas";
@@ -31,7 +31,7 @@ const PLACES: { at: At; verb: string; en: string; place: string; placeEn: string
 export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
   const router = useRouter();
   const sp = useSearchParams();
-  const { setDrum, lang, toast } = useShell();
+  const { setDrum, lang, toast, clearToast } = useShell();
   const doc = useStudio((s) => s.doc);
   const sync = useStudio((s) => s.sync);
   const conflict = useStudio((s) => s.conflict);
@@ -41,7 +41,10 @@ export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
   const [rects, setRects] = useState<Record<string, DOMRect> | null>(null);
 
   const [palette, setPalette] = useState(false);
-  const setAt = (a: At) => { setAtS(a); router.replace(`/studio/${id}?at=${a}`, { scroll: false }); window.scrollTo({ top: 0 }); };
+  // this browser cannot open the shop at this URL (another phone's or account's, or closed): what it can do instead
+  const [lost, setLost] = useState<{ copy: Doc | null } | null>(null);
+  // a toast belongs to the place it was raised in: moving on clears it
+  const setAt = (a: At) => { clearToast(); setAtS(a); router.replace(`/studio/${id}?at=${a}`, { scroll: false }); window.scrollTo({ top: 0 }); };
   useEffect(() => { const a = sp.get("at") as At | null; if (a && a !== at) setAtS(a); }, [sp]); // eslint-disable-line react-hooks/exhaustive-deps
   // the drummer and other fixed props read the current place from <html data-place>
   useEffect(() => { document.documentElement.dataset.place = at; return () => { delete document.documentElement.dataset.place; }; }, [at]);
@@ -57,6 +60,13 @@ export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
       if (!local && sp.get("new") === "1") { if (alive) await useStudio.getState().load(id, blankDoc(), 0, null); return; }
       const r = await fetch(`/api/projects/${id}`).catch(() => null);
       if (!alive) return;
+      // a 404 for a studio URL this browser never made (or made and lost): never a blank chit whose saves cannot land
+      if (r?.status === 404 && sp.get("new") !== "1" && (!local || local.version > 0)) {
+        const pub = local ? null : await fetch(`/v/${id}/data.json`).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+        if (!alive) return;
+        setLost({ copy: local ? local.doc : pub ? migrate(pub) : null });
+        return;
+      }
       if (r?.ok) {
         const j = await r.json();
         const meta = { visibility: j.visibility, status: j.status, publishedVersion: j.published_version };
@@ -74,10 +84,34 @@ export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
 
   useEffect(() => {
     const ok = () => { setDrum("nod"); setTimeout(() => setDrum("idle"), 600); };
-    const off = () => { setDrum("shrug", "Phone pe rakh liya, net aate hi bhej denge"); setTimeout(() => setDrum("idle"), 2400); };
-    window.addEventListener("dh-saved", ok); window.addEventListener("dh-offline", off);
-    return () => { window.removeEventListener("dh-saved", ok); window.removeEventListener("dh-offline", off); };
-  }, [setDrum]);
+    const off = () => { setDrum("shrug", lang === "en" ? "Kept here; it goes out when the net is back" : "Yahin rakh liya, net aate hi bhej denge"); setTimeout(() => setDrum("idle"), 2400); };
+    const srv = () => toast(lang === "en" ? "The server did not answer. Trying again shortly." : "Server ne jawab nahi diya. Thodi der mein phir bhejenge.");
+    const rejected = (e: Event) => {
+      const d = (e as CustomEvent<{ message: string; code: string }>).detail;
+      toast(d.message || (lang === "en" ? "This change was not accepted. Your edits are kept here." : "Ye badlaav server ne nahi liya. Likhawat yahin surakshit hai."));
+    };
+    const forked = (e: Event) => {
+      const d = (e as CustomEvent<{ from: string; to: string }>).detail;
+      router.replace(`/studio/${d.to}?at=${at}`, { scroll: false });
+      toast(lang === "en" ? "That address was another shop's, so this one got its own new address." : "Ye pata kisi aur dukaan ka tha, isliye is dukaan ko naya pata mila.");
+    };
+    const lostIt = () => setLost({ copy: useStudio.getState().doc });
+    window.addEventListener("dh-saved", ok); window.addEventListener("dh-offline", off); window.addEventListener("dh-server-error", srv);
+    window.addEventListener("dh-rejected", rejected); window.addEventListener("dh-forked", forked); window.addEventListener("dh-lost", lostIt);
+    return () => {
+      window.removeEventListener("dh-saved", ok); window.removeEventListener("dh-offline", off); window.removeEventListener("dh-server-error", srv);
+      window.removeEventListener("dh-rejected", rejected); window.removeEventListener("dh-forked", forked); window.removeEventListener("dh-lost", lostIt);
+    };
+  }, [setDrum, toast, lang, router, at]);
+
+  /** Starts a new shop on this browser: from a copy of the old one when there is one, else a blank chit. */
+  const startOver = async (from: Doc | null) => {
+    const nid = newProjectId();
+    const d = from ? { ...from } : blankDoc();
+    await idb.putDoc({ id: nid, doc: d, version: 0, base: null, dirty: true, updatedAt: Date.now() });
+    setLost(null);
+    router.replace(`/studio/${nid}?at=${from && from.scenes.length ? "booth" : "parchi"}`);
+  };
 
   // ask the browser what it can encode while the person is still writing, so the press answers at once
   useEffect(() => {
@@ -99,19 +133,32 @@ export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
   }, []);
 
   const en = lang === "en";
-  // honest save sign: a shop that was never saved does not claim "sent"
+  // honest save sign: a shop that was never saved does not claim "sent". s is the short form for narrow phones.
   const sign = version === 0 && (sync === "idle" || sync === "sent")
-    ? { t: en ? "Not saved yet" : "Abhi save nahi", c: "bg-dusk text-chai" }
-    : sync === "sent" || sync === "idle" ? { t: en ? "Saved ✓" : "Bhej diya ✓", c: "bg-tota text-chai" }
-    : sync === "sending" ? { t: en ? "Saving" : "Bhej rahe hain", c: "bg-chai text-kohl" }
-    : sync === "failed" ? { t: en ? "Retry" : "Phir bhejo", c: "bg-mirchi text-chai" }
-    : sync === "conflict" ? { t: en ? "Two versions" : "Do version", c: "bg-genda text-kohl" }
-    : { t: en ? "Saved on phone" : "Phone pe rakh liya", c: "bg-haldi text-kohl" };
+    ? { t: en ? "Not saved yet" : "Abhi save nahi", s: en ? "○ Draft" : "○ Kaccha", c: "bg-dusk text-chai" }
+    : sync === "sent" || sync === "idle" ? { t: en ? "Saved ✓" : "Bhej diya ✓", s: en ? "✓ Saved" : "✓ Bheja", c: "bg-tota text-chai" }
+    : sync === "sending" ? { t: en ? "Saving" : "Bhej rahe hain", s: en ? "… Saving" : "… Ja raha", c: "bg-chai text-kohl" }
+    : sync === "failed" ? { t: en ? "Retry" : "Phir bhejo", s: en ? "↻ Retry" : "↻ Phir", c: "bg-mirchi text-chai" }
+    : sync === "conflict" ? { t: en ? "Two versions" : "Do version", s: en ? "! Two" : "! Do", c: "bg-genda text-kohl" }
+    : { t: en ? "Saved here" : "Yahin rakh liya", s: en ? "▣ Here" : "▣ Yahin", c: "bg-haldi text-kohl" };
+
+  const lostSheet = lost && (
+    <div className="fixed inset-0 z-[60] bg-kohl/70 flex items-end sm:items-center justify-center p-3">
+      <div role="dialog" aria-modal="true" aria-labelledby="lost-h" className="w-full max-w-[480px] bg-chai text-kohl border-4 border-kohl hard-lg p-4 flex flex-col gap-3">
+        <h2 id="lost-h" className="m-0 font-display text-[24px] leading-tight">{en ? "This shop belongs to another phone or account" : "Ye dukaan kisi aur phone ya khaate ki hai"}</h2>
+        <p className="m-0 text-[15px]">{en ? "This browser cannot save to it. Sign in with the account that made it, or start a new shop here." : "Is browser se ismein save nahi hoga. Jis khaate se bani thi usse login karo, ya yahin nayi dukaan banao."}{lost.copy ? (en ? " The copy keeps everything written so far." : " Nakal mein ab tak ki saari likhawat rahegi.") : ""}</p>
+        <a className="tin-btn" href={`/signin?next=${encodeURIComponent(`/studio/${id}?at=${at}`)}`}>{en ? "Sign in" : "Login karo"}</a>
+        <button className="tin-btn chai" onClick={() => startOver(lost.copy)}>{lost.copy ? (en ? "Make a new shop from a copy" : "Iski nakal se nayi dukaan banao") : (en ? "Start a new shop" : "Nayi dukaan banao")}</button>
+        <Link href="/" className="text-peacock font-bold min-h-[44px] flex items-center">{en ? "← Back to the lane" : "← Gali mein wapas"}</Link>
+      </div>
+    </div>
+  );
 
   if (!doc) {
     return (
       <div className="min-h-svh tent grid place-items-center p-4">
         <div className="w-[min(92vw,420px)] aspect-[9/16] shutter-steel border-4 border-kohl" aria-label="Dukaan khul rahi hai" />
+        {lostSheet}
       </div>
     );
   }
@@ -120,30 +167,21 @@ export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
 
   return (
     <div className="min-h-svh bg-dusk text-chai">
-      <header className="sticky top-0 z-30 bg-kohl border-b-4 border-haldi">
+      <header className="studio-head sticky top-0 z-30 bg-kohl border-b-4 border-haldi">
         <div className="flex items-center gap-2 px-3 py-1.5">
           <Link href="/" className="font-display text-[22px] text-chai no-underline min-h-[44px] min-w-[44px] flex items-center" aria-label={en ? "Back to the lane" : "Gali mein wapas"}>ढिं</Link>
           <h1 className="m-0 font-display text-[clamp(18px,4.6vw,24px)] truncate flex-1 min-w-0" style={{ viewTransitionName: `title-${id}` }}>{doc.brief.name || (en ? "New shop" : "Nayi dukaan")}</h1>
-          <button className={`min-h-[44px] px-2 border-2 border-chai text-[14px] leading-tight font-bold max-w-[42vw] ${sign.c}`} onClick={() => { if (sync === "failed") useStudio.getState().flush(); else setBahi(true); }} aria-label={`${sign.t}. ${en ? "Open the history ledger" : "Bahi kholo"}`}>{sign.t}</button>
+          {/* on a short screen the four steps move up into this row, which gives the work 52 px back */}
+          <Steps compact at={at} made={made} en={en} go={setAt} onLocked={() => toast(en ? "First fill the chit and press Make" : "Pehle parchi bharo aur Banao dabao")} />
+          <button className={`min-h-[44px] px-2 border-2 border-chai text-[14px] leading-tight font-bold max-w-[42vw] shrink-0 ${sign.c}`} onClick={() => { if (sync === "failed") useStudio.getState().flush(); else setBahi(true); }} aria-label={`${sign.t}. ${en ? "Open the history ledger" : "Bahi kholo"}`}>
+            <span className="sign-long">{sign.t}</span><span className="sign-short" aria-hidden>{sign.s}</span>
+          </button>
         </div>
-        <nav className="grid grid-cols-4" aria-label={en ? "Steps" : "Kadam"}>
-          {PLACES.map((p, i) => {
-            const locked = i > 0 && !made;
-            const here = at === p.at;
-            return (
-              <button key={p.at} aria-current={here ? "step" : undefined} aria-disabled={locked || undefined}
-                onClick={() => { if (locked) { toast(en ? "First fill the chit and press Make" : "Pehle parchi bharo aur Banao dabao"); return; } setAt(p.at); }}
-                className={`min-h-[52px] min-w-0 px-1 py-1 border-0 border-r-2 last:border-r-0 border-dusk cursor-pointer flex flex-col items-center justify-center leading-tight ${here ? "bg-haldi text-kohl" : locked ? "bg-kohl text-chai/45" : "bg-kohl text-chai"}`}>
-                <span className="flex items-baseline gap-1"><span className="step-n">{i + 1}</span><span className="font-bold text-[15px]">{en ? p.en : p.verb}</span></span>
-                <span className={`text-[11px] ${here ? "text-kohl/80" : "opacity-70"}`}>{en ? p.placeEn : p.place}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <Steps at={at} made={made} en={en} go={setAt} onLocked={() => toast(en ? "First fill the chit and press Make" : "Pehle parchi bharo aur Banao dabao")} />
       </header>
 
       <AnimatePresence mode="wait" initial={false}>
-        <motion.main key={at} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ type: "spring", stiffness: 420, damping: 34 }}>
+        <motion.main key={at} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ type: "spring", stiffness: 420, damping: 34 }}>
           {at === "parchi" && <Parchi onMade={goBoard} />}
           {at === "board" && <Board rects={rects} onClearRects={() => setRects(null)} onOpenBooth={() => setAt("booth")} onOpenParchi={() => setAt("parchi")} />}
           {at === "booth" && (made ? <Booth onOpenPress={() => setAt("press")} onOpenBahi={() => setBahi(true)} /> : <NotYet en={en} onOpenParchi={() => setAt("parchi")} />)}
@@ -153,8 +191,31 @@ export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
 
       {bahi && <Bahi onClose={() => setBahi(false)} />}
       {palette && <Palette onClose={() => setPalette(false)} made={made} go={(a) => setAt(a)} openBahi={() => setBahi(true)} />}
-      {conflict && <ConflictSheet mine={conflict.mine} theirs={conflict.theirs} onPick={(k) => { useStudio.getState().resolveConflict(k); toast(k === "mine" ? "Phone wala rakha" : "Server wala rakha"); }} />}
+      {conflict && <ConflictSheet mine={conflict.mine} theirs={conflict.theirs} onPick={(k) => { useStudio.getState().resolveConflict(k); toast(k === "mine" ? "Yahan wala rakha" : "Server wala rakha"); }} />}
+      {lostSheet}
     </div>
+  );
+}
+
+/** The four numbered steps. Full: a row of tabs under the title. Compact (short screens only): inside the title row. */
+function Steps({ compact, at, made, en, go, onLocked }: { compact?: boolean; at: At; made: boolean; en: boolean; go: (a: At) => void; onLocked: () => void }) {
+  return (
+    <nav className={compact ? "steps-compact" : "steps-full grid grid-cols-4"} aria-label={en ? "Steps" : "Kadam"}>
+      {PLACES.map((p, i) => {
+        const locked = i > 0 && !made;
+        const here = at === p.at;
+        return (
+          <button key={p.at} aria-current={here ? "step" : undefined} aria-disabled={locked || undefined}
+            onClick={() => { if (locked) { onLocked(); return; } go(p.at); }}
+            className={compact
+              ? `min-h-[44px] min-w-[44px] px-2 border-2 border-dusk cursor-pointer flex items-baseline justify-center gap-1 leading-none ${here ? "bg-haldi text-kohl" : locked ? "bg-kohl text-chai/45" : "bg-kohl text-chai"}`
+              : `min-h-[52px] min-w-0 px-1 py-1 border-0 border-r-2 last:border-r-0 border-dusk cursor-pointer flex flex-col items-center justify-center leading-tight ${here ? "bg-haldi text-kohl" : locked ? "bg-kohl text-chai/45" : "bg-kohl text-chai"}`}>
+            <span className="flex items-baseline gap-1"><span className="step-n">{i + 1}</span><span className="font-bold text-[15px] step-verb">{en ? p.en : p.verb}</span></span>
+            {!compact && <span className={`text-[11px] ${here ? "text-kohl/80" : "opacity-70"}`}>{en ? p.placeEn : p.place}</span>}
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -206,7 +267,7 @@ function ConflictSheet({ mine, theirs, onPick }: { mine: Doc; theirs: Doc; onPic
       <div role="dialog" aria-label="Do version" className="absolute inset-x-0 bottom-0 bg-chai text-kohl border-t-4 border-kohl p-4">
         <p className="m-0 mb-3 font-bold">Isi scene ko do jagah badla gaya. Kaunsa rakhein?</p>
         <div className="grid grid-cols-2 gap-3">
-          {([["mine", mine, "Phone wala rakho"], ["theirs", theirs, "Server wala rakho"]] as const).map(([k, d, l]) => (
+          {([["mine", mine, "Yahan wala rakho"], ["theirs", theirs, "Server wala rakho"]] as const).map(([k, d, l]) => (
             <div key={k} className="flex flex-col gap-2">
               <div className="border-2 border-kohl"><DocCanvas doc={d} t={coverTime(d)} detail={0} /></div>
               <button className="tin-btn" onClick={() => onPick(k)}>{l}</button>

@@ -40,12 +40,13 @@ async function main() {
     canvas.width = Math.round(r.width * dpr); canvas.height = Math.round((r.width * H / W) * dpr);
   };
   size();
-  const assets: { logo?: HTMLImageElement } = {};
-  if (doc.brief.logo?.hash) {
-    const img = new Image(); img.src = "/api/logos/" + doc.brief.logo.hash;
-    await img.decode().catch(() => null); assets.logo = img;
-  }
-  await loadFonts(doc);
+  const assets: { logo?: HTMLImageElement; photos: Record<string, HTMLImageElement> } = { photos: {} };
+  const pic = async (hash: string) => { const img = new Image(); img.src = "/api/logos/" + hash; await img.decode().catch(() => null); return img; };
+  await Promise.all([
+    doc.brief.logo?.hash ? pic(doc.brief.logo.hash).then((img) => { assets.logo = img; }) : null,
+    ...(doc.brief.photos || []).map((ph) => pic(ph.hash).then((img) => { assets.photos[ph.hash] = img; })),
+    loadFonts(doc),
+  ]);
   const total = totalMs(doc);
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches || (() => { try { return localStorage.getItem("dh.calm") === "1"; } catch { return false; } })();
   let t = coverTime(doc), playing = false, last = 0;
@@ -91,7 +92,8 @@ async function main() {
     e.preventDefault();
     const fd = new FormData(form);
     const r = await fetch(`/api/v/${raw.id}/report`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: fd.get("reason"), note: String(fd.get("note") || "") || undefined }) });
-    $("rmsg").textContent = r.ok ? "Shukriya, dekh lenge." : r.status === 429 ? "Thoda ruko, phir try karo" : "Pehle hi report ho chuka hai";
+    const j = await r.json().catch(() => ({}));
+    $("rmsg").textContent = r.ok ? "Shukriya. Koi insaan ise dekhega." : r.status === 429 ? "Thoda ruko, phir try karo" : r.status === 409 ? "Pehle hi report ho chuka hai" : j.message || "Report nahi gaya, phir try karo";
   };
   document.body.classList.add("ready");
   draw();

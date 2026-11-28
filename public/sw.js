@@ -3,7 +3,7 @@
 // Pages are network-first and fall back to the last copy seen, so an open shop still loads offline.
 // API calls are never cached: saves queue in IndexedDB and the page retries them.
 const SHELL = "dh-shell-v1";
-const ASSETS = "dh-assets-v1";
+const ASSETS = "dh-assets-v2";
 const PRECACHE = ["/", "/f/fonts.json", "/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

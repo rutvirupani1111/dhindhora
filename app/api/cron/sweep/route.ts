@@ -16,9 +16,14 @@ export async function GET(req: Request) {
   const projects = await batched(
     "delete from projects where id in (select id from projects where deleted_at < now() - interval '30 days' limit 1000) returning id",
   );
+  // a logo or product photo stays while any live project, draft or published copy, still points at it
   const logos = await batched(
     `delete from logos where hash in (select l.hash from logos l where l.created_at < now() - interval '7 days'
-       and not exists (select 1 from projects p where p.deleted_at is null and (p.doc->'brief'->'logo'->>'hash' = l.hash or p.published_doc->'brief'->'logo'->>'hash' = l.hash)) limit 1000) returning hash`,
+       and not exists (select 1 from projects p where p.deleted_at is null and (
+             p.doc->'brief'->'logo'->>'hash' = l.hash or p.published_doc->'brief'->'logo'->>'hash' = l.hash
+          or exists (select 1 from jsonb_array_elements(coalesce(p.doc->'brief'->'photos', '[]'::jsonb)) e where e->>'hash' = l.hash)
+          or exists (select 1 from jsonb_array_elements(coalesce(p.published_doc->'brief'->'photos', '[]'::jsonb)) e where e->>'hash' = l.hash)))
+       limit 1000) returning hash`,
   );
   const guests = await batched(
     `delete from users where id in (select u.id from users u where u.kind = 'guest' and u.created_at < now() - interval '30 days'
@@ -26,5 +31,10 @@ export async function GET(req: Request) {
   );
   const buckets = await batched("delete from rate_buckets where key in (select key from rate_buckets where updated_at < now() - interval '1 day' limit 1000) returning key");
   const sessions = await batched("delete from sessions where token_hash in (select token_hash from sessions where expires_at < now() limit 1000) returning token_hash");
-  return Response.json({ projects, logos, guests, buckets, sessions });
+  const remixes = await batched("delete from remix_log where (source_id, ip_key) in (select source_id, ip_key from remix_log where created_at < now() - interval '90 days' limit 1000) returning source_id");
+  // the free Neon plan holds 0.5 GB: say so in the cron log well before it fills
+  const [{ bytes }] = await db.query<{ bytes: string }>("select pg_database_size(current_database())::text as bytes");
+  const mb = Math.round(Number(bytes) / 1048576);
+  if (mb > 350) console.warn(`dhindhora: database is ${mb} MB of the 512 MB free plan`);
+  return Response.json({ projects, logos, guests, buckets, sessions, remixes, db_mb: mb });
 }

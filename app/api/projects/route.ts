@@ -1,6 +1,6 @@
-import { getActor, mintGuest } from "@/lib/auth";
+import { getActor } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { bad, checkOrigin, json, rateLimit } from "@/lib/http";
+import { actorOrGuest, bad, checkOrigin, ipKey, isCheckViolation, json, rateLimit, tooBig } from "@/lib/http";
 import { LIMITS, rowMeta, titleOf } from "@/lib/projects";
 import { CreateSchema } from "@/lib/schema";
 
@@ -27,18 +27,31 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const o = checkOrigin(req); if (o) return o;
   const p = CreateSchema.safeParse(await req.json().catch(() => null));
-  if (!p.success) return bad("invalid_doc", { issues: p.error.issues.slice(0, 5) });
-  const actor = (await getActor()) || (await mintGuest());
+  if (!p.success) {
+    if (p.error.issues.some((i) => i.message === "doc_too_big")) return tooBig();
+    return bad("invalid_doc", { issues: p.error.issues.slice(0, 5) });
+  }
+  // a taken id is answered before anyone is minted: the studio forks to a new id and tries again
+  const taken = await db.query("select 1 from projects where id = $1", [p.data.id]);
+  if (taken[0]) return json({ error: "exists" }, 409);
+  const ipRl = await rateLimit("create:ip:" + ipKey(req), 30, 3600); if (ipRl) return ipRl;
+  const g = await actorOrGuest(req); if (!g.ok) return g.res;
+  const actor = g.actor;
   const rl = await rateLimit("write:" + actor.id, 60, 60); if (rl) return rl;
   const [{ n }] = await db.query<{ n: number }>("select count(*)::int as n from projects where owner_id = $1 and deleted_at is null", [actor.id]);
   if (n >= LIMITS[actor.kind]) return json({ error: "limit", message: actor.kind === "guest" ? "10 dukaan ho gayi. Account bana lo, 100 tak bana sakte ho." : "100 dukaan ki hadd" }, 403);
   const m = rowMeta(p.data.doc);
-  const r = await db.query<{ version: number }>(
-    `insert into projects (id, owner_id, title, doc, style, aspect, length_sec, renderer_version, schema_version)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (id) do nothing returning version`,
-    [p.data.id, actor.id, titleOf(p.data.doc), JSON.stringify(p.data.doc), m.style, m.aspect, m.length_sec, m.renderer_version, m.schema_version],
-  );
-  if (!r[0]) return json({ error: "exists" }, 409);
-  await db.query("insert into project_revisions (project_id, version, doc) values ($1, 1, $2)", [p.data.id, JSON.stringify(p.data.doc)]);
+  try {
+    const r = await db.query<{ version: number }>(
+      `insert into projects (id, owner_id, title, doc, style, aspect, length_sec, renderer_version, schema_version)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (id) do nothing returning version`,
+      [p.data.id, actor.id, titleOf(p.data.doc), JSON.stringify(p.data.doc), m.style, m.aspect, m.length_sec, m.renderer_version, m.schema_version],
+    );
+    if (!r[0]) return json({ error: "exists" }, 409);
+    await db.query("insert into project_revisions (project_id, version, doc) values ($1, 1, $2)", [p.data.id, JSON.stringify(p.data.doc)]);
+  } catch (e) {
+    if (isCheckViolation(e)) return tooBig();
+    throw e;
+  }
   return json({ id: p.data.id, version: 1, owner: actor.id }, 201);
 }

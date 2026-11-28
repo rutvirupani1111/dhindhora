@@ -6,3 +6,6 @@ next-env.d.ts
 .env*
 !.env.example
 AGENTS.md
+
+# built on the build server by scripts/build-player.mjs
+public/r/

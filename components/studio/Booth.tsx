@@ -2,7 +2,7 @@
 import { animate, motion, useMotionValue } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Doc, Scene, SceneType, StyleId } from "@/packages/renderer/core";
-import { SCENE_LABEL, STYLE_ORDER, VARIANTS, nanoid } from "@/packages/renderer/core";
+import { SCENE_GLYPH, SCENE_LABEL, STYLE_ORDER, VARIANTS, nanoid, photoKey } from "@/packages/renderer/core";
 import { boxesAt, coverTime, frameAt, sceneIndexAt, starts, totalMs } from "@/packages/renderer/frame";
 import { blockSpecs, dims, textFor } from "@/packages/renderer/layout";
 import { STYLES } from "@/packages/renderer/styles";
@@ -10,7 +10,7 @@ import { translit } from "@/packages/renderer/translit";
 import { markEdited, patchScene } from "@/lib/client/edit";
 import { loadStyleFonts } from "@/lib/client/fonts";
 import { useStudio } from "@/lib/client/store";
-import { logoFor } from "../DocCanvas";
+import { assetsFor } from "../DocCanvas";
 import { useShell } from "../Shell";
 
 const fmt = (ms: number) => { const s = Math.max(0, ms) / 1000; return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`; };
@@ -27,9 +27,11 @@ export function Booth({ onOpenPress, onOpenBahi }: { onOpenPress: () => void; on
   // open on the cover frame (the hook's words fully on screen), never on an empty first frame
   const [t, setT] = useState(() => coverTime(doc));
   const tRef = useRef(t);
+  // first visit: the help chip beside the stage says "? Kaise" in words; after that it is a plain "?"
   const [hint, setHint] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   useEffect(() => { try { setHint(localStorage.getItem("dh.hint.booth") !== "1"); } catch { setHint(true); } }, []);
-  const closeHint = () => { setHint(false); try { localStorage.setItem("dh.hint.booth", "1"); } catch { /* storage blocked */ } };
+  const closeHint = () => { setHint(false); setHelpOpen(false); try { localStorage.setItem("dh.hint.booth", "1"); } catch { /* storage blocked */ } };
   useEffect(() => { const p = () => setPlaying((x) => !x); window.addEventListener("dh-play", p); return () => window.removeEventListener("dh-play", p); }, []);
   const [playing, setPlaying] = useState(false);
   const [sel, setSel] = useState<string | null>(doc.scenes[0]?.id ?? null);
@@ -42,6 +44,15 @@ export function Booth({ onOpenPress, onOpenBahi }: { onOpenPress: () => void; on
   const [fontWait, setFontWait] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  // the preview takes exactly the room the stage has left, so it is always whole on screen with the controls
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stage, setStage] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const el = stageRef.current; if (!el) return;
+    const ro = new ResizeObserver(() => setStage({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const rotY = useMotionValue(0);
   const fade = useMotionValue(1);
   const detailRef = useRef<0 | 1 | 2>(2);
@@ -60,14 +71,22 @@ export function Booth({ onOpenPress, onOpenBahi }: { onOpenPress: () => void; on
     const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const ctx = c.getContext("2d")!;
-    frameAt(ctx, docRef.current, tRef.current, { width: w, height: h, detail: detailRef.current, assets: { logo: logoFor(docRef.current) } });
+    frameAt(ctx, docRef.current, tRef.current, { width: w, height: h, detail: detailRef.current, assets: assetsFor(docRef.current) });
     if (edit) {
       const s = docRef.current.scenes.find((x) => x.id === edit.sceneId);
       const b = s?.lock?.blocks[edit.key];
       if (b) { ctx.save(); ctx.setTransform(w / W, 0, 0, h / H, 0, 0); ctx.setLineDash([16, 10]); ctx.strokeStyle = "#F07F13"; ctx.lineWidth = 5; ctx.strokeRect(b.box[0] - 8, b.box[1] - 8, b.box[2] + 16, b.box[3] + 16); ctx.restore(); }
     }
   }, [W, H, edit]);
-  useEffect(() => { draw(); }, [doc, draw]);
+  useEffect(() => { draw(); }, [doc, draw, stage]);
+  // photos and the logo decode after the first paint: draw again once each one is in
+  useEffect(() => {
+    let alive = true;
+    const hashes = [...(doc.brief.photos || []).map((p) => p.hash), ...(doc.brief.logo ? [doc.brief.logo.hash] : [])];
+    Promise.all(hashes.map((h) => { const i = new Image(); i.src = "/api/logos/" + h; return i.decode().catch(() => undefined); }))
+      .then(() => { if (alive) requestAnimationFrame(draw); });
+    return () => { alive = false; };
+  }, [doc.brief.photos, doc.brief.logo, draw]);
 
   // playback loop with the 50 fps governor: quality steps down above 18 ms, back up after 120 frames under 12 ms
   useEffect(() => {
@@ -176,48 +195,54 @@ export function Booth({ onOpenPress, onOpenBahi }: { onOpenPress: () => void; on
   const selScene = doc.scenes.find((s) => s.id === sel);
   const idx = sceneIndexAt(doc, t);
   const over = total - doc.lengthSec * 1000;
+  // the biggest preview of this shape that fits the stage, border and shadow included
+  const pw = stage ? Math.max(80, Math.floor(Math.min(stage.w - 12, ((stage.h - 14) * W) / H + 8))) : null;
 
   return (
-    <div className="tent min-h-[calc(100svh-100px)] pb-[160px]">
+    <div className="tent booth">
       {/* scalloped tent pelmet */}
-      <svg aria-hidden viewBox="0 0 200 10" preserveAspectRatio="none" className="block w-full h-4"><path d={"M0 0 H200 V4 " + Array.from({ length: 20 }, (_, i) => `Q${200 - i * 10 - 5} 12 ${200 - (i + 1) * 10} 4`).join(" ") + " Z"} fill="var(--mirchi)" /></svg>
-      {/* minmax(0,1fr) and min-w-0: the style thumbnails scroll inside their own row instead of widening the page */}
-      <div className="mx-auto max-w-[980px] px-3 grid gap-4 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="flex flex-col items-center min-w-0">
-          {hint && (
-            <div className="w-full max-w-[560px] mb-3 bg-chai text-kohl border-2 border-kohl hard px-3 py-2" role="note">
-              <p className="m-0 font-bold">{en ? "How to edit here" : "Yahan kaise sajayein"}</p>
-              <ul className="m-0 mt-1 pl-5 text-[15px] leading-snug">
-                <li>{en ? "Play shows the whole video." : "Chalao dabao: poori video dekho."}</li>
-                <li>{en ? "Tap any words on the video to retype them." : "Video pe likhe shabd pe tap karo: wahin badlo."}</li>
-                <li>{en ? "Swipe left or right on it, or pick a look below, to change the style." : "Video pe daayein-baayein swipe karo, ya neeche look chuno: rang badlega."}</li>
-                <li>{en ? "Bottom strip: tap a scene, drag its edge to trim, hold and drag to move it." : "Neeche ki patti: scene pe tap, kinaara kheech ke chhota-bada, der tak daba ke khiskao."}</li>
-              </ul>
-              <button className="tin-btn chai mt-2" onClick={closeHint}>{en ? "Got it" : "Samajh gaya"}</button>
-            </div>
-          )}
-          <div className="relative w-full flex justify-center" style={{ perspective: 1700 }}>
-            {/* projector beam: flat kite-paper trapezoid, no blur */}
-            <div aria-hidden className="absolute -top-4 left-1/2 -translate-x-1/2 w-[90%] h-[105%] bg-haldi kite-paper opacity-[.10] [clip-path:polygon(42%_0,58%_0,100%_100%,0_100%)]" />
-            <motion.div ref={wrapRef} className="relative border-4 border-kohl hard-lg bg-kohl" style={{ rotateY: rotY, opacity: fade, transformOrigin: "50% 50%", width: doc.aspect === "16:9" ? "100%" : doc.aspect === "1:1" ? "min(100%, 520px, calc(100svh - 380px))" : "min(100%, 360px, calc((100svh - 370px) * 9 / 16))", backfaceVisibility: "hidden" }}>
-              <canvas ref={canvasRef} className="block w-full touch-pan-y cursor-pointer" style={{ aspectRatio: `${W}/${H}` }}
-                onPointerDown={onPDown} onPointerUp={onPUp} onPointerCancel={() => (g.current = null)}
-                role="img" aria-label={`Preview, ${SCENE_LABEL[doc.scenes[idx]?.type || "shutter"].hi}. Text pe tap karke likho, daayein baayein swipe se rang badlo.`} />
-              {edit && <InlineEditor doc={doc} edit={edit} canvas={canvasRef} translitOn={translitOn} setTranslitOn={setTranslitOn} onDone={() => setEdit(null)} />}
-              {fontWait && <span className="absolute top-2 left-2 bg-tin text-kohl border-2 border-kohl px-2 font-bold">load ho raha</span>}
-            </motion.div>
-          </div>
-          <div className="flex items-center gap-2 mt-3 flex-wrap justify-center">
-            <button className="tin-btn min-w-[84px]" onClick={() => setPlaying((p) => !p)} aria-label={playing ? (en ? "Pause" : "Roko") : (en ? "Play" : "Chalao")}>{playing ? (en ? "Pause" : "Roko") : (en ? "▶ Play" : "▶ Chalao")}</button>
-            <span className="mono text-[13px] bg-kohl text-chai px-2 py-1 border-2 border-chai inline-block whitespace-nowrap text-center" aria-live="off">{fmt(t)} <span className="opacity-70">/ {(total / 1000).toFixed(1)}s</span></span>
-            <button className="tin-btn mirchi" onClick={onOpenPress}>{en ? "4. Send →" : "4. Bhejo →"}</button>
+      <svg aria-hidden viewBox="0 0 200 10" preserveAspectRatio="none" className="block w-full h-4 shrink-0 short-hide"><path d={"M0 0 H200 V4 " + Array.from({ length: 20 }, (_, i) => `Q${200 - i * 10 - 5} 12 ${200 - (i + 1) * 10} 4`).join(" ") + " Z"} fill="var(--mirchi)" /></svg>
+      {/* one screen, no scrolling: the stage takes what is left after the controls, and the strip is fixed below */}
+      <div className="booth-grid">
+        <div ref={stageRef} className="relative min-w-0 min-h-0 flex items-center justify-center" style={{ perspective: 1700 }}>
+          {/* projector beam: a flat kite-paper trapezoid just behind the screen, no blur */}
+          {pw && stage && <div aria-hidden className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-haldi kite-paper opacity-[.09] [clip-path:polygon(38%_0,62%_0,100%_100%,0_100%)] short-hide pointer-events-none" style={{ width: Math.min(stage.w, pw * 1.5), height: Math.min(stage.h, (pw * H) / W + 20) }} />}
+          <motion.div ref={wrapRef} className="relative border-4 border-kohl hard-lg bg-kohl" style={{ rotateY: rotY, opacity: fade, transformOrigin: "50% 50%", width: pw ?? "min(100%, 300px)", backfaceVisibility: "hidden" }}>
+            <canvas ref={canvasRef} className="block w-full touch-pan-y cursor-pointer" style={{ aspectRatio: `${W}/${H}` }}
+              onPointerDown={onPDown} onPointerUp={onPUp} onPointerCancel={() => (g.current = null)}
+              role="img" aria-label={`Preview, ${SCENE_LABEL[doc.scenes[idx]?.type || "shutter"].hi}. Text pe tap karke likho, daayein baayein swipe se rang badlo.`} />
+            {edit && <InlineEditor doc={doc} edit={edit} canvas={canvasRef} translitOn={translitOn} setTranslitOn={setTranslitOn} onDone={() => setEdit(null)} />}
+            {fontWait && <span className="absolute top-2 left-2 bg-tin text-kohl border-2 border-kohl px-2 font-bold">load ho raha</span>}
+          </motion.div>
+        </div>
+        <div className="booth-side min-w-0">
+          <div className="booth-controls flex items-center gap-2 justify-center flex-wrap">
+            {/* fixed width, so the timecode beside it never jumps when Chalao turns into Roko */}
+            <button className="tin-btn !px-2 w-[92px] shrink-0" onClick={() => setPlaying((p) => !p)} aria-label={playing ? (en ? "Pause" : "Roko") : (en ? "Play" : "Chalao")}>{playing ? (en ? "Pause" : "Roko") : (en ? "Play" : "Chalao")}</button>
+            <span className="mono text-[13px] bg-kohl text-chai px-2 py-1 border-2 border-chai inline-block whitespace-nowrap text-center" aria-live="off">{fmt(t)}<span className="opacity-70 hidden min-[420px]:inline"> / {(total / 1000).toFixed(1)}s</span></span>
+            <button className={`chip shrink-0 ${hint ? "!bg-haldi" : ""}`} aria-expanded={helpOpen} aria-haspopup="dialog" onClick={() => setHelpOpen((o) => !o)} aria-label={en ? "How to edit here" : "Yahan kaise sajayein"}>{hint ? (en ? "? How" : "? Kaise") : "?"}</button>
+            <button className="tin-btn mirchi !px-3 shrink-0" onClick={onOpenPress}>{en ? "Send →" : "Bhejo →"}</button>
           </div>
           <StyleRow doc={doc} t={t} playing={playing} onPick={(s, scope) => flipTo(s, STYLE_ORDER.indexOf(s) > STYLE_ORDER.indexOf(doc.style) ? 1 : -1, scope)} />
         </div>
-        <aside className="hidden lg:block">
+        <aside className="booth-insp">
           {selScene && <Inspector scene={selScene} doc={doc} />}
         </aside>
       </div>
+      {helpOpen && (
+        <div className="fixed inset-0 z-50 bg-kohl/50 flex items-end sm:items-center justify-center p-3" onClick={() => setHelpOpen(false)}>
+          <div role="dialog" aria-label={en ? "How to edit here" : "Yahan kaise sajayein"} className="w-full max-w-[460px] bg-chai text-kohl border-4 border-kohl hard-lg px-4 py-3" onClick={(e) => e.stopPropagation()}>
+            <p className="m-0 font-display text-[22px]">{en ? "How to edit here" : "Yahan kaise sajayein"}</p>
+            <ul className="m-0 mt-1 pl-5 text-[15px] leading-snug">
+              <li>{en ? "Play shows the whole video." : "Chalao dabao: poori video dekho."}</li>
+              <li>{en ? "Tap any words on the video to retype them." : "Video pe likhe shabd pe tap karo: wahin badlo."}</li>
+              <li>{en ? "Swipe left or right on it, or pick a look, to change the style." : "Video pe daayein-baayein swipe karo, ya look chuno: rang badlega."}</li>
+              <li>{en ? "Bottom strip: tap a scene, drag its edge to trim, hold and drag to move it." : "Neeche ki patti: scene pe tap, kinaara kheech ke chhota-bada, der tak daba ke khiskao."}</li>
+            </ul>
+            <button className="tin-btn chai mt-3" onClick={closeHint} autoFocus>{en ? "Got it" : "Samajh gaya"}</button>
+          </div>
+        </div>
+      )}
 
       {/* reel strip in the thumb zone */}
       <Strip doc={doc} t={t} sel={sel} setSel={setSel} seek={(ms) => { setPlaying(false); seek(ms); }} move={move} trim={trim}
@@ -255,12 +280,17 @@ export function Booth({ onOpenPress, onOpenBahi }: { onOpenPress: () => void; on
       {library && <Library doc={doc} onClose={() => setLibrary(false)} onPick={(type) => {
         const need = needsFor(doc, type);
         if (need === "offer") { toast(en ? "Fill the old and new price (or the end date) in the brief first" : "Pehle parchi mein purana aur naya daam (ya aakhri tareekh) bharo"); return; }
+        if (need === "photos") { toast(en ? "Add a product photo in the brief first" : "Pehle parchi mein saaman ki photo lagao"); return; }
         const i = Math.max(0, doc.scenes.findIndex((s) => s.id === sel));
         // a meter or chart needs numbers; when the brief has none, honest sample numbers go in, tagged "sample" on the video
         const brief = need === "numbers" ? { ...doc.brief, numbers: sampleNumbers(type) } : doc.brief;
+        // a hand-added photo scene shows the first photo no other scene shows yet
+        const shown = new Set(doc.scenes.filter((s) => s.type === "photo").map((s) => s.source[0]));
+        const ph = (brief.photos || []).find((p) => !shown.has(photoKey(p.hash))) || brief.photos?.[0];
         const src: Record<SceneType, string[]> = {
           shutter: ["name", "oneLiner"], meter: brief.numbers.slice(0, 1).map((n) => "numbers." + n.id), kite: brief.points.slice(0, 3).map((p) => "points." + p.id),
           magazine: brief.points.map((p) => "points." + p.id), phone: ["oneLiner"], ladoo: brief.numbers.map((n) => "numbers." + n.id), seal: ["name"], price: ["offer"], countdown: ["offer"], end: ["cta", "name"],
+          photo: ph ? [photoKey(ph.hash)] : [],
         };
         const sc: Scene = { id: nanoid(8), type, variant: 0, durMs: 2000, inMs: 0, speed: 1, source: src[type], text: {}, edited: [], userAdded: true };
         commit(`${SCENE_LABEL[type].hi} joda`, (d) => { const a = d.scenes.slice(); a.splice(i + 1, 0, sc); return { ...d, brief: need === "numbers" ? brief : d.brief, scenes: a }; });
@@ -351,20 +381,20 @@ function StyleRow({ doc, t, playing, onPick }: { doc: Doc; t: number; playing: b
       const c = refs.current[i]; if (!c) return;
       const h = 64 * 2, w = Math.round((h * W) / H);
       if (c.width !== w) { c.width = w; c.height = h; }
-      loadStyleFonts(s).then(() => frameAt(c.getContext("2d")!, doc, t, { width: w, height: h, detail: 0, styleOverride: s }));
+      loadStyleFonts(s).then(() => frameAt(c.getContext("2d")!, doc, t, { width: w, height: h, detail: 0, styleOverride: s, assets: assetsFor(doc) }));
     });
   }, [doc, t, playing, W, H]);
   return (
-    <div className="mt-3 w-full overflow-x-auto no-scrollbar">
-      <div className="flex gap-3 justify-center min-w-max px-2 pb-2">
+    <div className="style-row mt-2 w-full overflow-x-auto no-scrollbar">
+      <div className="style-row-in flex gap-3 justify-center min-w-max px-2 pb-1">
         {STYLE_ORDER.map((s, i) => (
           <button key={s} aria-pressed={doc.style === s} aria-label={`Rang: ${STYLES[s].label}`}
             onClick={() => onPick(s, "all")}
             onPointerDown={() => { lp.current = window.setTimeout(() => setSheet(s), 450); }} onPointerUp={() => clearTimeout(lp.current)} onPointerLeave={() => clearTimeout(lp.current)}
             onContextMenu={(e) => { e.preventDefault(); setSheet(s); }}
             className={`flex flex-col items-center gap-1 bg-transparent border-0 p-0 cursor-pointer ${doc.style === s ? "" : "opacity-80"}`}>
-            <canvas ref={(el) => { refs.current[i] = el; }} className={`h-16 border-2 ${doc.style === s ? "border-haldi" : "border-kohl"}`} style={{ aspectRatio: `${W}/${H}` }} />
-            <span className={`text-[13px] font-bold px-1 ${doc.style === s ? "bg-haldi text-kohl" : "text-chai"}`}>{STYLES[s].label}</span>
+            <canvas ref={(el) => { refs.current[i] = el; }} className={`style-thumb h-12 border-2 ${doc.style === s ? "border-haldi" : "border-kohl"}`} style={{ aspectRatio: `${W}/${H}` }} />
+            <span className={`text-[13px] leading-tight font-bold px-1 whitespace-nowrap ${doc.style === s ? "bg-haldi text-kohl" : "text-chai"}`}>{STYLES[s].label}</span>
           </button>
         ))}
       </div>
@@ -391,6 +421,17 @@ function Strip({ doc, t, sel, setSel, seek, move, trim, past, fut, over, onToolb
   const total = totalMs(doc);
   const [laneW, setLaneW] = useState(320);
   const [zoom, setZoom] = useState(1);
+  // the tool row scrolls sideways on a phone: a fade and an arrow at the right edge say there is more
+  const tools = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const el = tools.current; if (!el) return;
+    const check = () => setMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    check();
+    const ro = new ResizeObserver(check); ro.observe(el);
+    el.addEventListener("scroll", check, { passive: true });
+    return () => { ro.disconnect(); el.removeEventListener("scroll", check); };
+  }, []);
   useEffect(() => { const el = lane.current; if (!el) return; const ro = new ResizeObserver(() => setLaneW(el.clientWidth)); ro.observe(el); return () => ro.disconnect(); }, []);
   const pps = ((laneW - 8) / Math.max(1, total / 1000)) * zoom;
   const st = starts(doc);
@@ -459,17 +500,24 @@ function Strip({ doc, t, sel, setSel, seek, move, trim, past, fut, over, onToolb
   return (
     <div className="fixed inset-x-0 bottom-0 z-30 h-[140px] bg-kohl border-t-4 border-haldi flex flex-col">
       {/* the drummer stands at the left end of this row (see .drum-dock), so the tools start after him */}
-      <div className="flex items-center gap-1 pl-[58px] pr-2 h-[44px] overflow-x-auto no-scrollbar">
+      <div className="relative h-[44px]">
+      <div ref={tools} className="flex items-center gap-1 pl-[58px] pr-2 h-[44px] overflow-x-auto no-scrollbar">
         <button className="chip shrink-0" onClick={() => onToolbar("add")}>+ Scene</button>
         <button className="chip shrink-0" disabled={!sel} onClick={() => onToolbar("split")}>Kaato</button>
         <button className="chip shrink-0" disabled={!sel} onClick={() => onToolbar("dup")}>Nakal</button>
         <button className="chip shrink-0" disabled={!sel} onClick={() => onToolbar("del")}>Hatao</button>
         <button className="chip shrink-0" aria-pressed={loop} onClick={() => onToolbar("loop")}>Loop</button>
         <button className="chip shrink-0" aria-pressed={slow} onClick={() => onToolbar("slow")}>0.5x</button>
-        <button className="chip shrink-0 lg:hidden" disabled={!sel} onClick={() => onToolbar("inspect")}>Jaanch</button>
+        <button className="chip shrink-0 booth-insp-chip" disabled={!sel} onClick={() => onToolbar("inspect")}>Jaanch</button>
         <button className="chip shrink-0" onClick={() => setZoom((z) => (z >= 4 ? 0.5 : z * 2))} aria-label="Zoom">{zoom}x</button>
         <button className="chip shrink-0" onClick={() => onToolbar("bahi")}>Bahi</button>
         <span className={`ml-auto shrink-0 mono text-[13px] px-2 ${over > 0 ? "bg-mirchi text-chai" : "text-chai"}`}>{over > 0 ? `${doc.lengthSec} sec se ${(over / 1000).toFixed(1)} sec zyada` : `${(total / 1000).toFixed(1)}s`}</span>
+      </div>
+      {more && (
+        // a hint, not a control: the chips under the fade stay tappable, and the row still scrolls by swipe
+        <span aria-hidden className="absolute right-0 top-0 bottom-0 w-[44px] pointer-events-none text-haldi font-bold text-[22px] flex items-center justify-end pr-1.5"
+          style={{ background: "linear-gradient(90deg, rgba(27,26,23,0), var(--kohl) 60%)" }}>›</span>
+      )}
       </div>
       <div className="flex items-stretch flex-1 min-h-0">
         <button className="w-[44px] shrink-0 bg-dusk text-chai border-0 border-r-2 border-haldi font-bold" disabled={!past} onClick={() => useStudio.getState().undo()} aria-label="Wapas (undo)">↶</button>
@@ -489,7 +537,8 @@ function Strip({ doc, t, sel, setSel, seek, move, trim, past, fut, over, onToolb
                     transition={{ type: "spring", stiffness: 420, damping: 34 }}
                     className={`relative h-full shrink-0 border-2 select-none ${sel === s.id ? "border-haldi z-10" : "border-chai/40"} ${lifted ? "z-20" : ""}`}
                     style={{ width: w, transformOrigin: "50% 0%", background: STYLES[s.style || doc.style].ground }}>
-                    <span className="absolute left-2 top-1 right-2 truncate text-[13px] font-bold" style={{ color: STYLES[s.style || doc.style].ink }}>{i + 1}. {SCENE_LABEL[s.type].hi}</span>
+                    {/* a narrow chip shows its number and a glyph, not a name cut to "Shutt…"; the full name is in the label */}
+                    <span className="absolute left-2 top-1 right-2 truncate text-[13px] font-bold" style={{ color: STYLES[s.style || doc.style].ink }} title={SCENE_LABEL[s.type].hi}>{w < 96 ? <>{i + 1} <span aria-hidden>{SCENE_GLYPH[s.type]}</span></> : <>{i + 1}. {SCENE_LABEL[s.type].hi}</>}</span>
                     <span className="absolute left-2 bottom-1 mono text-[11px]" style={{ color: STYLES[s.style || doc.style].ink }}>{(s.durMs / 1000).toFixed(1)}s</span>
                     {sel === s.id && <>
                       <div data-handle onPointerDown={edge(s.id, "head")} className="absolute -left-[19px] top-0 bottom-0 w-[44px] cursor-ew-resize flex justify-center" aria-label="Shuru kaato"><span className="w-[6px] h-full bg-haldi" /></div>
@@ -565,7 +614,7 @@ function NumberDial({ doc, refs }: { doc: Doc; refs: string[] }) {
 }
 
 function Library({ doc, onClose, onPick }: { doc: Doc; onClose: () => void; onPick: (t: SceneType) => void }) {
-  const types: SceneType[] = ["shutter", "meter", "kite", "magazine", "phone", "ladoo", "seal", "price", "countdown", "end"];
+  const types: SceneType[] = ["shutter", "photo", "meter", "kite", "magazine", "phone", "ladoo", "seal", "price", "countdown", "end"];
   return (
     <div className="fixed inset-0 z-50 bg-kohl/60" onClick={onClose}>
       <div role="dialog" aria-label="Scene ki almaari" className="absolute inset-x-0 bottom-0 max-h-[70svh] overflow-y-auto bg-dusk border-t-4 border-haldi p-3" onClick={(e) => e.stopPropagation()}>
@@ -578,8 +627,9 @@ function Library({ doc, onClose, onPick }: { doc: Doc; onClose: () => void; onPi
   );
 }
 /** What a scene type needs from the brief that this brief does not have yet. */
-function needsFor(doc: Doc, type: SceneType): "numbers" | "offer" | null {
+function needsFor(doc: Doc, type: SceneType): "numbers" | "offer" | "photos" | null {
   if ((type === "meter" || type === "ladoo") && doc.brief.numbers.length === 0) return "numbers";
+  if (type === "photo" && !doc.brief.photos?.length) return "photos";
   const o = doc.brief.offer;
   if (type === "price" && !(o?.oldPrice && o?.newPrice)) return "offer";
   if (type === "countdown" && !o?.endsOn) return "offer";
@@ -596,22 +646,23 @@ function sampleNumbers(type: SceneType): Doc["brief"]["numbers"] {
 }
 function LibTile({ doc, type, onPick }: { doc: Doc; type: SceneType; onPick: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const blocked = needsFor(doc, type) === "offer";
+  const need = needsFor(doc, type);
+  const blocked = need === "offer" || need === "photos";
   useEffect(() => {
     const c = ref.current; if (!c) return;
     const brief = needsFor(doc, type) === "numbers" ? { ...doc.brief, numbers: sampleNumbers(type) } : doc.brief;
-    const sample: Scene = { id: "lib" + type, type, variant: 0, durMs: 2400, inMs: 0, speed: 1, source: type === "kite" || type === "magazine" ? brief.points.map((p) => "points." + p.id) : type === "meter" || type === "ladoo" ? brief.numbers.map((n) => "numbers." + n.id) : type === "price" || type === "countdown" ? ["offer"] : type === "end" ? ["cta", "name"] : ["name", "oneLiner"], text: {}, edited: [] };
+    const sample: Scene = { id: "lib" + type, type, variant: 0, durMs: 2400, inMs: 0, speed: 1, source: type === "kite" || type === "magazine" ? brief.points.map((p) => "points." + p.id) : type === "meter" || type === "ladoo" ? brief.numbers.map((n) => "numbers." + n.id) : type === "price" || type === "countdown" ? ["offer"] : type === "end" ? ["cta", "name"] : type === "photo" ? (brief.photos?.[0] ? [photoKey(brief.photos[0].hash)] : []) : ["name", "oneLiner"], text: {}, edited: [] };
     const d: Doc = { ...doc, brief, aspect: "1:1", scenes: [sample] };
     let raf = 0, t0 = 0;
-    const loop = (now: number) => { if (!t0) t0 = now; frameAt(c.getContext("2d")!, d, (now - t0) % 2400, { width: 192, height: 192, detail: 0 }); raf = requestAnimationFrame(loop); };
+    const loop = (now: number) => { if (!t0) t0 = now; frameAt(c.getContext("2d")!, d, (now - t0) % 2400, { width: 192, height: 192, detail: 0, assets: assetsFor(d) }); raf = requestAnimationFrame(loop); };
     loadStyleFonts(doc.style).then(() => { raf = requestAnimationFrame(loop); });
     return () => cancelAnimationFrame(raf);
   }, [doc, type]);
   return (
-    <button onClick={onPick} className="bg-transparent border-0 p-0 cursor-pointer flex flex-col items-center gap-1" aria-label={`${SCENE_LABEL[type].hi} jodo${blocked ? ": pehle parchi mein offer bharo" : ""}`}>
+    <button onClick={onPick} className="bg-transparent border-0 p-0 cursor-pointer flex flex-col items-center gap-1" aria-label={`${SCENE_LABEL[type].hi} jodo${blocked ? (need === "photos" ? ": pehle parchi mein photo lagao" : ": pehle parchi mein offer bharo") : ""}`}>
       <span className="relative block">
         <canvas ref={ref} width={192} height={192} className={`block w-[96px] h-[96px] border-2 border-chai ${blocked ? "opacity-40" : ""}`} />
-        {blocked && <span className="absolute inset-x-1 bottom-1 bg-chai text-kohl text-[12px] leading-tight font-bold px-1 border border-kohl">Parchi mein offer bharo</span>}
+        {blocked && <span className="absolute inset-x-1 bottom-1 bg-chai text-kohl text-[12px] leading-tight font-bold px-1 border border-kohl">{need === "photos" ? "Parchi mein photo lagao" : "Parchi mein offer bharo"}</span>}
       </span>
       <span className="text-[13px] font-bold text-chai">{SCENE_LABEL[type].hi}</span>
     </button>

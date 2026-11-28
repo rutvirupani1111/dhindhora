@@ -26,7 +26,7 @@ export function Drummer({ state, chit, calm, beatSignal }: { state: DrumState; c
   const head = !calm && state === "nod" ? "rotate(12deg)" : "none";
   const armsUp = !calm && state === "shrug";
   const wave = !calm && state === "wave" && beatStep % 2 === 1;
-  const label = { idle: "Dhindhora-wala khada hai", drum: "Dhindhora-wala dhol baja raha hai", beat: "Dhindhora-wala ne thaap di", nod: "Dhindhora-wala ne sir hilaya: bhej diya", shrug: "Dhindhora-wala ne kandhe uchkaaye: phone pe rakh liya", wave: "Dhindhora-wala haath hila raha hai" }[state];
+  const label = { idle: "Dhindhora-wala khada hai", drum: "Dhindhora-wala dhol baja raha hai", beat: "Dhindhora-wala ne thaap di", nod: "Dhindhora-wala ne sir hilaya: bhej diya", shrug: "Dhindhora-wala ne kandhe uchkaaye: yahin rakh liya", wave: "Dhindhora-wala haath hila raha hai" }[state];
   return (
     <div className="drum-dock pointer-events-none select-none" style={{ width: 72, height: 72 }}>
       {chit && (

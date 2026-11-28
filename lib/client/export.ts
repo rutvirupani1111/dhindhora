@@ -1,6 +1,7 @@
 "use client";
 import type { Doc } from "@/packages/renderer/core";
 import { frameAt, totalMs } from "@/packages/renderer/frame";
+import type { Assets } from "@/packages/renderer/scenes";
 
 export type Preset = { id: "status" | "reel" | "square" | "wide"; label: string; use: string; useEn: string; w: number; h: number; cap?: number; bps: (durS: number) => number };
 export const PRESETS: Preset[] = [
@@ -34,12 +35,12 @@ async function askFormat(): Promise<Probe> {
   const mp4 = ["video/mp4;codecs=avc1.42E01F", "video/mp4;codecs=avc1", "video/mp4"].find((m) => MR?.isTypeSupported?.(m)) || "";
   const webm = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((m) => MR?.isTypeSupported?.(m)) || "";
   const webcodecs = avc ? "avc" : vp9 ? "vp9" : null;
-  if (avc || mp4) return { kind: "mp4", mime: mp4 || webm, webcodecs, message: "Is phone pe MP4 banega" };
+  if (avc || mp4) return { kind: "mp4", mime: mp4 || webm, webcodecs, message: "Is device pe MP4 banega" };
   if (vp9 || webm) return { kind: "webm", mime: webm, webcodecs, message: "Is browser pe WebM banega. WhatsApp Status ke liye Chrome mein kholo" };
   return { kind: "none", mime: "", webcodecs: null, message: "Is browser pe export nahi hoga. Link bhejo." };
 }
 
-type Opts = { signal: AbortSignal; onProgress: (done: number, total: number, etaS: number) => void; assets: { logo?: CanvasImageSource | null }; maxMs?: number };
+type Opts = { signal: AbortSignal; onProgress: (done: number, total: number, etaS: number) => void; assets: Assets; maxMs?: number };
 
 function outSize(doc: Doc, preset: Preset) {
   return doc.aspect === "9:16" ? [preset.w, preset.h] : doc.aspect === "1:1" ? [Math.min(preset.w, preset.h), Math.min(preset.w, preset.h)] : [Math.max(preset.w, preset.h), Math.min(preset.w, preset.h)];

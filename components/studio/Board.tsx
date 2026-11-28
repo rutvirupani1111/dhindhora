@@ -20,6 +20,7 @@ const FRAME: Record<Scene["type"], string> = {
   price: "border-4 border-kohl rounded-r-[40px]",
   countdown: "border-[6px] border-kohl",
   end: "border-[6px] border-[#F2B705]",
+  photo: "border-[6px] border-[#8a5a2b] outline outline-2 outline-kohl",
 };
 
 function sourceLabel(src: string, doc: Doc) {
@@ -27,6 +28,7 @@ function sourceLabel(src: string, doc: Doc) {
   if (src === "oneLiner") return "Ek line";
   if (src === "cta") return "Bulawa";
   if (src === "offer") return "Offer";
+  if (src.startsWith("photos.")) return "Photo " + ((doc.brief.photos || []).findIndex((p) => "photos." + p.hash.slice(0, 12) === src) + 1);
   if (src.startsWith("points.")) return "Point " + (doc.brief.points.findIndex((p) => "points." + p.id === src) + 1);
   if (src.startsWith("numbers.")) return "Number " + (doc.brief.numbers.findIndex((p) => "numbers." + p.id === src) + 1);
   return src;
@@ -36,14 +38,15 @@ function sourceLabel(src: string, doc: Doc) {
 const Poster = memo(function Poster({ doc, scene }: { doc: Doc; scene: Scene }) {
   const counter = useRef(0);
   const [, force] = useState(0);
-  const one = useMemo<Doc>(() => ({ ...doc, scenes: [scene] }), [scene.lock?.sig, scene.style, scene.variant, doc.style, doc.aspect, doc.brief.colors.join(), doc.brief.logo?.hash]); // eslint-disable-line react-hooks/exhaustive-deps
+  const one = useMemo<Doc>(() => ({ ...doc, scenes: [scene] }), [scene.lock?.sig, scene.style, scene.variant, doc.style, doc.aspect, doc.brief.colors.join(), doc.brief.logo?.hash, (doc.brief.photos || []).map((p) => p.hash).join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = Math.min(scene.durMs - 50, scene.type === "magazine" ? scene.durMs - 100 : 1700);
   return (
     <div data-draws={counter.current} data-poster={scene.id}>
       <DocCanvas doc={one} t={t} detail={1} onDraw={() => { counter.current++; (document.querySelector(`[data-poster="${scene.id}"]`) as HTMLElement | null)?.setAttribute("data-draws", String(counter.current)); void force; }} label={SCENE_LABEL[scene.type].hi} />
     </div>
   );
-}, (a, b) => a.scene.lock?.sig === b.scene.lock?.sig && a.scene.style === b.scene.style && a.scene.variant === b.scene.variant && a.doc.style === b.doc.style && a.doc.aspect === b.doc.aspect && a.doc.brief.colors.join() === b.doc.brief.colors.join() && a.doc.brief.logo?.hash === b.doc.brief.logo?.hash && a.scene.durMs === b.scene.durMs);
+}, (a, b) => a.scene.lock?.sig === b.scene.lock?.sig && a.scene.style === b.scene.style && a.scene.variant === b.scene.variant && a.doc.style === b.doc.style && a.doc.aspect === b.doc.aspect && a.doc.brief.colors.join() === b.doc.brief.colors.join() && a.doc.brief.logo?.hash === b.doc.brief.logo?.hash && a.scene.durMs === b.scene.durMs
+  && (a.doc.brief.photos || []).map((p) => p.hash).join() === (b.doc.brief.photos || []).map((p) => p.hash).join());
 
 export function Board({ rects, onClearRects, onOpenBooth, onOpenParchi }: { rects: Record<string, DOMRect> | null; onClearRects: () => void; onOpenBooth: () => void; onOpenParchi: () => void }) {
   const doc = useStudio((s) => s.doc)!;
@@ -142,7 +145,7 @@ export function Board({ rects, onClearRects, onOpenBooth, onOpenParchi }: { rect
                 aria-label={`${i + 1}. ${SCENE_LABEL[s.type].hi}, ${(s.durMs / 1000).toFixed(1)} second, ${s.source.map((x) => sourceLabel(x, doc)).join(", ")}`}>
                 <span aria-hidden className="absolute -top-3 left-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-kohl z-10" />
                 <div style={lift?.id === s.id ? { transform: `translate(${lift.dx}px, ${lift.dy}px) rotate(${lift.tilt}deg) scale(1.06)`, transformOrigin: "50% 0%" } : undefined}>
-                <div className={`bg-kohl ${lift?.id === s.id ? "hard-lg" : "hard"} ${FRAME[s.type]}`}><Poster doc={doc} scene={s} /></div>
+                <div className={`poster-frame bg-kohl ${lift?.id === s.id ? "hard-lg" : "hard"} ${FRAME[s.type]}`} style={{ "--ar": doc.aspect === "9:16" ? 0.5625 : doc.aspect === "1:1" ? 1 : 1.7778 } as React.CSSProperties}><Poster doc={doc} scene={s} /></div>
                 <div className="mt-2 bg-chai text-kohl border-2 border-kohl px-2 py-1">
                   <span className="block font-bold text-[15px] leading-tight">{SCENE_LABEL[s.type].hi}</span>
                   <span className="mono text-[13px]">{(s.durMs / 1000).toFixed(1)}s</span>
@@ -155,7 +158,7 @@ export function Board({ rects, onClearRects, onOpenBooth, onOpenParchi }: { rect
         </div>
       </div>
       {selScene && <SourceDrawer scene={selScene} onClose={() => setSel(null)} />}
-      <div className="fixed inset-x-0 bottom-0 z-30 bg-kohl border-t-4 border-haldi">
+      <div className="studio-bar fixed inset-x-0 bottom-0 z-30 bg-kohl border-t-4 border-haldi">
         <div className="mx-auto max-w-[1100px] flex items-center gap-3 pl-[84px] pr-3 py-2 min-h-[76px]">
           <p className="m-0 flex-1 min-w-0 text-chai text-[15px] leading-tight">{en ? "Next: watch it play and fine-tune." : "Aage: video chala ke dekho, chhote badlaav karo."}</p>
           <button className="tin-btn shrink-0" onClick={onOpenBooth}>{en ? "3. Edit →" : "3. Sajao →"}</button>
@@ -190,6 +193,7 @@ function SourceDrawer({ scene, onClose }: { scene: Scene; onClose: () => void })
             const idx = b.numbers.findIndex((p) => "numbers." + p.id === f); const n = b.numbers[idx]; if (!n) return null;
             return <label key={f} className="block py-1"><span className="text-[15px] font-bold">Number {idx + 1}: {n.label}</span><input type="number" className={cls} value={n.value} onChange={(e) => set("Number badla", (x) => ({ ...x, numbers: x.numbers.map((q) => (q.id === n.id ? { ...q, value: Number(e.target.value) || 0 } : q)) }), "nv" + n.id)} /></label>;
           }
+          if (f.startsWith("photos.")) return <p key={f} className="m-0 py-1 text-[15px]">Photo: parchi mein badlo ya hatao</p>;
           return <p key={f} className="m-0 py-1 text-[15px]">Offer: parchi mein badlo</p>;
         })}
       </div>

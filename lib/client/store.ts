@@ -5,6 +5,7 @@ import { relayout, setQrEncoder } from "@/packages/renderer/layout";
 import qrcode from "qrcode-generator";
 import { loadStyleFonts } from "./fonts";
 import { idb, type HistEntry } from "./idb";
+import { newProjectId } from "./newdoc";
 
 setQrEncoder((text) => {
   try {
@@ -158,11 +159,13 @@ export const useStudio = create<S>((set, get) => {
       set({ sync: "sending" });
       try {
         let r: Response;
-        if (s.version === 0) {
-          r = await fetch("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: s.id, doc: sent }) });
-        } else {
-          r = await fetch(`/api/projects/${s.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ baseVersion: s.version, doc: sent }) });
-        }
+        try {
+          if (s.version === 0) {
+            r = await fetch("/api/projects", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: s.id, doc: sent }) });
+          } else {
+            r = await fetch(`/api/projects/${s.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ baseVersion: s.version, doc: sent }) });
+          }
+        } catch { throw new Error("network"); }
         const j = await r.json().catch(() => ({}));
         if (r.status === 409 && s.version > 0 && j.doc) {
           const { doc, conflicts } = merge3(s.base || sent, get().doc!, j.doc);
@@ -170,7 +173,34 @@ export const useStudio = create<S>((set, get) => {
           set({ doc: relayout(doc, undefined, Date.now()), base: j.doc, version: j.version, sync: "local" });
           persist(); schedule(10); return;
         }
-        if (!r.ok) throw new Error(j.error || "save_failed");
+        // the id belongs to a shop already on the server (another phone's, or a copied link): this one forks to a new
+        // id and saves there. A 409 here is never a network problem, so it never shows the offline sign.
+        if (r.status === 409 && s.version === 0 && j.error === "exists") {
+          const from = s.id, to = newProjectId();
+          idb.delDoc(from);
+          set({ id: to, sync: "local" });
+          persist();
+          window.dispatchEvent(new CustomEvent("dh-forked", { detail: { from, to } }));
+          schedule(10); return;
+        }
+        if (r.status === 404 && s.version > 0) {
+          // saved before, but this browser can no longer reach it: signed out, another account, or closed
+          set({ sync: "failed" }); persist();
+          window.dispatchEvent(new CustomEvent("dh-lost", { detail: { id: s.id } }));
+          return;
+        }
+        if (r.status === 429) {
+          set({ sync: "local" }); persist();
+          schedule(1000 * Math.min(120, Number(r.headers.get("Retry-After")) || 30));
+          return;
+        }
+        if (r.status >= 400 && r.status < 500) {
+          // the server said no for a reason retrying will not fix: say what it was, keep the edits on this device
+          set({ sync: "failed", past: get().past.map((e) => (e.confirmed ? e : { ...e, failed: true })) }); persist();
+          window.dispatchEvent(new CustomEvent("dh-rejected", { detail: { message: j.message || "", code: j.error || String(r.status) } }));
+          return;
+        }
+        if (!r.ok) throw new Error("server");
         retryN = 0;
         const still = get().doc === sent;
         set({
@@ -180,11 +210,12 @@ export const useStudio = create<S>((set, get) => {
         persist();
         if (!still) schedule(300);
         window.dispatchEvent(new CustomEvent("dh-saved", { detail: { version: j.version } }));
-      } catch {
-        set({ sync: navigator.onLine ? "failed" : "local", past: get().past.map((e) => (e.confirmed ? e : { ...e, failed: true })) });
+      } catch (e) {
+        set({ sync: navigator.onLine ? "failed" : "local", past: get().past.map((x) => (x.confirmed ? x : { ...x, failed: true })) });
         persist();
         const wait = BACKOFF[Math.min(retryN++, BACKOFF.length - 1)];
-        window.dispatchEvent(new CustomEvent("dh-offline"));
+        // only a request that never reached the server is "kept here until the net is back"
+        window.dispatchEvent(new CustomEvent((e as Error).message === "network" ? "dh-offline" : "dh-server-error"));
         schedule(wait);
       } finally {
         inflight = null; release();

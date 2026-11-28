@@ -5,12 +5,28 @@ import { frameAt, totalMs } from "@/packages/renderer/frame";
 import { dims } from "@/packages/renderer/layout";
 import { loadStyleFonts } from "@/lib/client/fonts";
 
-const logoCache = new Map<string, HTMLImageElement>();
+const imgCache = new Map<string, HTMLImageElement>();
+function image(hash: string) {
+  let img = imgCache.get(hash);
+  if (!img) { img = new Image(); img.src = "/api/logos/" + hash; imgCache.set(hash, img); }
+  return img;
+}
+const ready = (img: HTMLImageElement) => img.complete && img.naturalWidth > 0;
 export function logoFor(doc: Doc | null): HTMLImageElement | null {
   const h = doc?.brief.logo?.hash; if (!h) return null;
-  let img = logoCache.get(h);
-  if (!img) { img = new Image(); img.src = "/api/logos/" + h; logoCache.set(h, img); }
-  return img.complete && img.naturalWidth ? img : null;
+  const img = image(h);
+  return ready(img) ? img : null;
+}
+/** Everything a frame of this doc may draw: the logo and each product photo, once decoded. */
+export function assetsFor(doc: Doc | null): { logo: HTMLImageElement | null; photos: Record<string, HTMLImageElement | null> } {
+  const photos: Record<string, HTMLImageElement | null> = {};
+  for (const ph of doc?.brief.photos || []) { const img = image(ph.hash); photos[ph.hash] = ready(img) ? img : null; }
+  return { logo: logoFor(doc), photos };
+}
+/** Resolves when every image the doc names has loaded (or failed), so a still frame can be drawn again. */
+export function assetsLoaded(doc: Doc): Promise<unknown> {
+  const hashes = [...(doc.brief.photos || []).map((p) => p.hash), ...(doc.brief.logo ? [doc.brief.logo.hash] : [])];
+  return Promise.all(hashes.map((h) => { const img = image(h); return ready(img) ? null : img.decode().catch(() => null); }));
 }
 
 /** A canvas that draws a doc at a fixed time, or plays it on a loop. */
@@ -27,12 +43,13 @@ export function DocCanvas({ doc, t = 0, playing = false, className, detail = 1, 
       const dpr = Math.min(devicePixelRatio || 1, 2);
       const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round((r.width * H / W) * dpr));
       if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-      frameAt(c.getContext("2d")!, doc, time, { width: w, height: h, detail, assets: { logo: logoFor(doc) } });
+      frameAt(c.getContext("2d")!, doc, time, { width: w, height: h, detail, assets: assetsFor(doc) });
       onDraw?.();
     };
     loadStyleFonts(doc.style).then(() => {
       if (!alive) return;
-      if (!playing) { draw(t); return; }
+      // a still frame paints at once, then once more when its photos and logo have arrived
+      if (!playing) { draw(t); assetsLoaded(doc).then(() => { if (alive) draw(t); }); return; }
       const total = totalMs(doc) || 1;
       const loop = (now: number) => { if (!alive) return; if (!start) start = now; draw((now - start) % total); raf = requestAnimationFrame(loop); };
       raf = requestAnimationFrame(loop);

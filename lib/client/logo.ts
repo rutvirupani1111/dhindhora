@@ -23,6 +23,34 @@ export async function processLogo(file: File, removeBg: boolean): Promise<{ blob
   } finally { URL.revokeObjectURL(url); }
 }
 
+/**
+ * Product photo pipeline, in the browser: the longest side goes down to 960 px, then the WebP quality steps down until
+ * the file is at most 64 KB; if even quality 0.4 is too heavy, the photo shrinks to 720 and then 560 px and tries again.
+ */
+export async function processPhoto(file: File): Promise<{ blob: Blob; w: number; h: number }> {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error("Photo PNG, JPG ya WebP mein chuno");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const iw = img.naturalWidth || 960, ih = img.naturalHeight || 960;
+    for (const side of [960, 720, 560]) {
+      const k = Math.min(1, side / Math.max(iw, ih));
+      const w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const ctx = c.getContext("2d")!;
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      for (let q = 0.82; q >= 0.4; q -= 0.08) {
+        const blob: Blob | null = await new Promise((r) => c.toBlob(r, "image/webp", q));
+        if (blob && blob.type === "image/webp" && blob.size <= 64 * 1024) return { blob, w, h };
+      }
+    }
+    throw new Error("Photo bahut bhaari hai, koi aur chuno");
+  } finally { URL.revokeObjectURL(url); }
+}
+
 /** Flood from the four corners, clearing pixels within delta E 12 of the corner colour. */
 function colourKey(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const d = ctx.getImageData(0, 0, w, h); const px = d.data;

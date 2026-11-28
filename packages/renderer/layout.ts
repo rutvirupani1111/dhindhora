@@ -21,6 +21,12 @@ export function numberById(b: Brief, ref: string) {
   const id = ref.split(".")[1];
   return b.numbers.find((n) => n.id === id);
 }
+/** The photo a photo scene shows, and its place among the brief's photos. */
+export function scenePhoto(scene: Scene, b: Brief) {
+  const ph = b.photos || [];
+  const i = ph.findIndex((p) => "photos." + p.hash.slice(0, 12) === scene.source[0]);
+  return { photo: i >= 0 ? ph[i] : undefined, index: Math.max(0, i) };
+}
 export function sceneNumbers(scene: Scene, b: Brief) {
   return scene.source.filter((s) => s.startsWith("numbers.")).map((s) => numberById(b, s)).filter(Boolean) as Brief["numbers"];
 }
@@ -53,6 +59,12 @@ export function textFor(scene: Scene, b: Brief, key: string): string {
     case "countdown": return key === "head" ? "Offer khatam hone mein" : key === "label" ? "din baaki" : "";
     case "end":
       return key === "cta" ? b.cta.text : key === "name" ? b.name : key === "phone" ? b.cta.phone || "" : key === "address" ? b.cta.address || "" : "";
+    case "photo": {
+      // each photo is captioned with the good thing of the same place in the list, else the shop's name
+      if (key !== "cap") return "";
+      const filled = b.points.filter((p) => p.text.trim());
+      return filled[scenePhoto(scene, b).index]?.text || b.name;
+    }
   }
   return "";
 }
@@ -120,6 +132,8 @@ export function blockSpecs(scene: Scene, b: Brief, aspect: Aspect): BlockSpec[] 
         { key: "phone", box: wide ? r(0.04, 0.68, 0.56, 0.1) : r(0.04, 0.42, 0.92, 0.07), maxPx: 64 * big, kind: "body", align: wide ? "left" : "center" },
         { key: "address", box: wide ? r(0.04, 0.8, 0.56, 0.14) : r(0.04, 0.5, 0.92, 0.1), maxPx: 44 * big, kind: "body", align: wide ? "left" : "center" },
       ];
+    case "photo":
+      return [{ key: "cap", box: wide ? r(0.6, 0.3, 0.38, 0.4) : aspect === "1:1" ? r(0.04, 0.82, 0.92, 0.16) : r(0.04, 0.8, 0.92, 0.17), maxPx: (wide ? 84 : 90) * big, kind: "display", align: "center" }];
   }
 }
 
@@ -221,7 +235,7 @@ export function fitBlock(text: string, spec: BlockSpec, styleId: StyleId, measur
 export function lockSig(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">) {
   const st = scene.style || doc.style;
   const keys = blockSpecs(scene, doc.brief, doc.aspect).map((s) => textFor(scene, doc.brief, s.key));
-  return String(fnv1a(canonicalJSON([scene.type, scene.variant, st, doc.aspect, keys, scene.source, doc.brief.offer?.endsOn || "", scene.type === "end" ? qrPayload(doc.brief) : ""])));
+  return String(fnv1a(canonicalJSON([scene.type, scene.variant, st, doc.aspect, keys, scene.source, doc.brief.offer?.endsOn || "", scene.type === "end" ? qrPayload(doc.brief) : "", scene.type === "photo" ? scenePhoto(scene, doc.brief).photo?.hash || "" : ""])));
 }
 
 export function daysLeft(endsOn: string | undefined, nowMs: number) {
@@ -249,6 +263,7 @@ export function layoutScene(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "s
     if (t) blocks[spec.key] = fitBlock(t, spec, st, measure);
   }
   const lock: LayoutLock = { rv: RENDERER_VERSION, aspect: doc.aspect, style: st, blocks, sig: lockSig(scene, doc) };
+
   if (scene.type === "countdown") {
     const fresh = nowMs ? daysLeft(doc.brief.offer?.endsOn, nowMs) : undefined;
     lock.days = scene.text.days !== undefined ? Number(scene.text.days) : fresh ?? scene.lock?.days ?? 0;
@@ -269,5 +284,7 @@ export function relayout(doc: Doc, measure: Measure = defaultMeasure, nowMs?: nu
     changed = true;
     return { ...s, lock: layoutScene(s, doc, measure, nowMs) };
   });
-  return changed ? { ...doc, scenes } : doc;
+  // a doc laid out by this renderer says so, so its share link loads the player that drew it
+  if (!changed && doc.renderer === RENDERER_VERSION) return doc;
+  return { ...doc, renderer: RENDERER_VERSION, scenes: changed ? scenes : doc.scenes };
 }

@@ -7,7 +7,7 @@ export const STRINGS = {
   reshuffle: { "hi-Latn": "Phir se phento", en: "Shuffle again" },
   export: { "hi-Latn": "Status pe daalo", en: "Put it on Status" },
   remix: { "hi-Latn": "Remix karo", en: "Remix this" },
-  savedLocal: { "hi-Latn": "Phone pe rakh liya", en: "Saved on phone" },
+  savedLocal: { "hi-Latn": "Yahin rakh liya", en: "Saved here" },
   savedServer: { "hi-Latn": "Bhej diya", en: "Sent" },
   demoLabel: { "hi-Latn": "Demo: kaalpanik dukaan", en: "Demo: fictional shop" },
   sampleNum: { "hi-Latn": "Sample number", en: "Sample number" },

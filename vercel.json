@@ -1,6 +1,7 @@
 {
   "framework": "nextjs",
   "installCommand": "pnpm install --no-frozen-lockfile",
+  "buildCommand": "node scripts/build-player.mjs && next build",
   "crons": [
     {
       "path": "/api/cron/sweep",

@@ -1,5 +1,7 @@
 // Doc model, deterministic PRNG, colour maths and easing. Zero dependencies.
-export const RENDERER_VERSION = "1.0.0";
+export const RENDERER_VERSION = "1.1.0";
+/** Every player version ever shipped under /r/<v>/. Their layout maths is the same, so a lock from any of them is valid. */
+export const RENDERERS: readonly string[] = ["1.0.0", "1.1.0"];
 export const FPS = 30;
 export const FRAME_MS = 1000 / FPS;
 
@@ -8,7 +10,7 @@ export const STYLE_ORDER: StyleId[] = ["truck", "cinema", "kirana", "akhbaar", "
 export type Aspect = "9:16" | "1:1" | "16:9";
 export type SceneType =
   | "shutter" | "meter" | "kite" | "magazine" | "phone"
-  | "ladoo" | "seal" | "price" | "countdown" | "end";
+  | "ladoo" | "seal" | "price" | "countdown" | "end" | "photo";
 
 export type NumberItem = {
   id: string; value: number; prefix: "" | "₹" | "Rs" | "#";
@@ -23,6 +25,8 @@ export type Brief = {
   numbers: NumberItem[];
   colors: string[];
   logo?: { hash: string; w: number; h: number; tint: boolean };
+  /** Up to 3 product photos, each a WebP of at most 64 KB kept beside the logos. */
+  photos?: { hash: string; w: number; h: number }[];
   cta: { text: string; phone?: string; address?: string; url?: string };
   offer?: { oldPrice?: number; newPrice?: number; endsOn?: string };
 };
@@ -50,6 +54,7 @@ export const SCENE_LABEL: Record<SceneType, { hi: string; en: string }> = {
   price: { hi: "Daam kata", en: "Price Slash" },
   countdown: { hi: "Bas itne din", en: "Countdown" },
   end: { hi: "Aakhri board", en: "Hoarding End Card" },
+  photo: { hi: "Saaman ki photo", en: "Product Photo" },
 };
 export const VARIANTS: Record<SceneType, [string, string, string]> = {
   shutter: ["rib-roll", "slam", "stencil-wipe"],
@@ -62,7 +67,14 @@ export const VARIANTS: Record<SceneType, [string, string, string]> = {
   price: ["brush", "stamp", "tag-flip"],
   countdown: ["flip-board", "calendar", "ticket"],
   end: ["lit", "painted", "enamel"],
+  photo: ["pan", "zoom", "tilt"],
 };
+/** A one-glyph mark per scene, for tight spots like the reel strip on a phone. */
+export const SCENE_GLYPH: Record<SceneType, string> = {
+  shutter: "▤", meter: "◔", kite: "◆", magazine: "▦", phone: "▯", ladoo: "●", seal: "✺", price: "₹", countdown: "◷", end: "▣", photo: "▧",
+};
+/** The source key a photo scene reads: the photo's hash prefix, so removing one photo never re-points another. */
+export const photoKey = (hash: string) => "photos." + hash.slice(0, 12);
 
 export function fnv1a(s: string): number {
   let h = 0x811c9dc5;

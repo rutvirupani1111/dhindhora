@@ -6,7 +6,7 @@ import { coverTime, totalMs } from "@/packages/renderer/frame";
 import { PRESETS, handOff, probeFormat, renderVideo, type Preset, type Probe } from "@/lib/client/export";
 import { loadStyleFonts } from "@/lib/client/fonts";
 import { useStudio } from "@/lib/client/store";
-import { DocCanvas, logoFor } from "../DocCanvas";
+import { DocCanvas, assetsFor, assetsLoaded } from "../DocCanvas";
 import { useShell } from "../Shell";
 
 export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void }) {
@@ -25,6 +25,9 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
   const [owns, setOwns] = useState(false);
   const [busy, setBusy] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  // reports can pull a link for review: the owner hears it here, and can ask for another look
+  const [review, setReview] = useState<{ hidden: boolean; appealed: boolean } | null>(null);
+  const [appealBusy, setAppealBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const crank = useMotionValue(0);
   const lastBeat = useRef(0);
@@ -33,6 +36,17 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
   const strip = useMemo(() => doc.scenes.map((s) => ({ ...doc, scenes: [s] })), [doc]);
 
   useEffect(() => { probeFormat().then(setProbe); fetch("/api/me").then((r) => r.json()).then(setMe).catch(() => null); }, []);
+  useEffect(() => {
+    fetch(`/api/projects/${id}`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) setReview({ hidden: !!j.hidden_at, appealed: !!j.appealed_at }); }).catch(() => null);
+  }, [id]);
+  const appeal = async () => {
+    setAppealBusy(true);
+    const r = await fetch(`/api/projects/${id}/appeal`, { method: "POST" });
+    const j = await r.json().catch(() => ({}));
+    setAppealBusy(false);
+    if (r.ok) { setReview({ hidden: true, appealed: true }); toast(en ? "Request sent. A person will look at it." : "Arzi pahunch gayi. Koi insaan dekhega."); }
+    else toast(j.message || (en ? "Did not work" : "Nahi hua"));
+  };
   // the paper strip and the drummer stop if the person leaves mid-render
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -44,13 +58,15 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
     await useStudio.getState().flush();
     await loadStyleFonts(doc.style);
     for (const s of doc.scenes) if (s.style) await loadStyleFonts(s.style);
+    // every photo and the logo must be in before frame 1, or the file would carry an empty parcel
+    await assetsLoaded(doc);
     abort.current = new AbortController();
     setDrum("drum");
     lastBeat.current = 0;
     setProg({ done: 0, total: 1, eta: 0 });
     try {
       const out = await renderVideo(doc, preset, probe, {
-        signal: abort.current.signal, assets: { logo: logoFor(doc) }, maxMs: preset.id === "status" && cut30 ? 30000 : undefined,
+        signal: abort.current.signal, assets: assetsFor(doc), maxMs: preset.id === "status" && cut30 ? 30000 : undefined,
         onProgress: (done, tot, eta) => {
           setProg({ done, total: tot, eta });
           crank.set((done / tot) * 360 * 6);
@@ -95,7 +111,7 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
   const stale = visibility !== "private" && publishedVersion != null && publishedVersion !== version;
   const shownMs = Math.min(total, preset.id === "status" && cut30 ? 30000 : total);
   return (
-    <div className="min-h-[calc(100svh-100px)] bg-[#24301f] pb-40 pt-5 px-3">
+    <div className="min-h-[calc(100svh-100px)] bg-[#24301f] pb-40 pt-5 px-3 studio-page">
       <p className="mx-auto max-w-[900px] m-0 mb-4 text-chai text-[15px]">
         {en ? "Two ways to send it. Pick one, or do both." : "Bhejne ke do raaste. Ek chuno, ya dono."}{" "}
         <button className="underline decoration-haldi decoration-2 underline-offset-4 bg-transparent border-0 text-chai cursor-pointer min-h-[44px]" onClick={onOpenBooth}>{en ? "← Back to editing" : "← Abhi aur sajana hai"}</button>
@@ -170,8 +186,10 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
                 </div>
               ))}
             </div>
-            <div className="absolute inset-0 bg-[var(--paper)] bg-[repeating-linear-gradient(90deg,transparent_0_27px,rgba(27,26,23,.18)_27px_28px)] transition-transform duration-150 ease-out"
-              style={{ transform: `translateX(${file && !prog ? 100 : pct}%)` }} />
+            <div className="absolute inset-0 bg-[var(--paper)] bg-[repeating-linear-gradient(90deg,transparent_0_27px,rgba(27,26,23,.18)_27px_28px)] transition-transform duration-150 ease-out grid place-items-center"
+              style={{ transform: `translateX(${file && !prog ? 100 : pct}%)` }}>
+              {!prog && !file && <span className="text-[13px] font-bold text-kohl/55 px-2 text-center leading-tight">{en ? "The frames print here" : "Yahan frames chhapenge"}</span>}
+            </div>
           </div>
           {file && !prog && (
             <div className="mt-3 bg-chai text-kohl border-2 border-kohl px-3 py-2">
@@ -183,11 +201,21 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
 
         <section className="bg-chai text-kohl border-4 border-kohl hard-lg p-4" aria-labelledby="press-link">
           <h2 id="press-link" className="m-0 font-display text-[24px] leading-tight"><span className="font-poster text-mirchi mr-2">B</span>{en ? "Or send a link" : "Ya link bhejo"}</h2>
-          <p className="mt-1 mb-3 text-[15px]">{en ? "The link plays the video instantly from about 10 KB of data. No 12 MB forward." : "Link pe video turant chalti hai, sirf 10 KB ke aas paas. Koi 12 MB ka forward nahi."}</p>
+          <p className="mt-1 mb-1 text-[15px]">{en ? "The link plays the video instantly from about 10 KB of data. No 12 MB forward." : "Link pe video turant chalti hai, sirf 10 KB ke aas paas. Koi 12 MB ka forward nahi."}</p>
+          <p className="mt-0 mb-3 text-[13px] text-[#4a3f2e]">{en ? "It is drawn live from the video's data, so every phone shows the same motion and layout; only edge smoothing can differ by a pixel. Customers get Call, WhatsApp and map buttons under it." : "Video seedha uske data se chalti hai, isliye har phone pe wahi motion aur layout; bas kinaaron ki chikanai ek pixel alag ho sakti hai. Grahak ko neeche Call, WhatsApp aur raasta ke button milte hain."}</p>
           <div className="flex gap-3 items-start mb-3">
             <div className="w-[84px] shrink-0 border-2 border-kohl bg-kohl"><DocCanvas doc={doc} t={coverTime(doc)} detail={0} label={en ? "Cover" : "Cover frame"} /></div>
             <p className="m-0 text-[13px]">{en ? "Only people with the link can see it. Later edits stay off the link until you print again." : "Sirf link wale dekh payenge. Baad ke badlaav link pe tab aayenge jab phir se chhapoge."}</p>
           </div>
+          {visibility !== "private" && review?.hidden && (
+            <div className="mb-3 p-3 border-2 border-kohl bg-haldi" role="status">
+              <p className="m-0 font-bold">{en ? "The link is under review" : "Link review mein hai"}</p>
+              <p className="m-0 mt-1 text-[15px]">{en ? "Some people reported this link, so it is closed for now. A person will look at it." : "Kuch logon ne is link ko report kiya, isliye ye abhi band hai. Koi insaan ise dekhega."}</p>
+              {review.appealed
+                ? <p className="m-0 mt-2 text-[15px] font-bold">{en ? "Your request is in. You will see the link open here when it is cleared." : "Aapki arzi pahunch gayi. Theek nikla toh link yahin chalu dikhega."}</p>
+                : <button className="tin-btn kohl mt-2" disabled={appealBusy} onClick={appeal}>{en ? "Ask for another look" : "Dobara jaanch karo"}</button>}
+            </div>
+          )}
           {visibility !== "private" && (
             <div className="mb-3 p-2 border-2 border-kohl bg-white/50">
               <p className="m-0 font-bold">{visibility === "public" ? (en ? "Public" : "Sabke liye") : (en ? "Link only" : "Link wale")}</p>
@@ -217,11 +245,12 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
       </div>
 
       {/* the press bar: says what is happening, the drummer stands at its left */}
-      <div className="fixed inset-x-0 bottom-0 z-30 bg-kohl border-t-4 border-haldi">
+      <div className="studio-bar fixed inset-x-0 bottom-0 z-30 bg-kohl border-t-4 border-haldi">
         <div className="mx-auto max-w-[900px] flex items-center gap-3 pl-[84px] pr-3 py-2 min-h-[76px]">
           <p className="m-0 flex-1 min-w-0 text-chai text-[15px] leading-tight" role="status">
             {prog ? (en ? `Printing: ${pct}%. Tap the crank to stop.` : `Chhap raha hai: ${pct}%. Rokna ho toh crank dabao.`)
-              : file ? (en ? "Done. The file is on your phone." : "Ho gaya. File phone pe hai.")
+              : file ? (en ? "Done. The file is saved here." : "Ho gaya. File yahin save hai.")
+              : visibility !== "private" && review?.hidden ? (en ? "Your link is under review." : "Aapka link review mein hai.")
               : visibility !== "private" ? (en ? "Your link is live." : "Aapka link chalu hai.")
               : (en ? "Make the file, send the link, or both." : "File banao ya link bhejo. Dono bhi chalega.")}
           </p>

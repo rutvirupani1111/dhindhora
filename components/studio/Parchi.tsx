@@ -2,9 +2,9 @@
 import { Reorder, useAnimate, useDragControls } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import type { Brief, Doc, NumberItem } from "@/packages/renderer/core";
-import { nanoid } from "@/packages/renderer/core";
+import { nanoid, photoKey } from "@/packages/renderer/core";
 import { make, rebrief, validateBrief } from "@/lib/client/edit";
-import { logoColours, processLogo } from "@/lib/client/logo";
+import { logoColours, processLogo, processPhoto } from "@/lib/client/logo";
 import { useStudio } from "@/lib/client/store";
 import { useShell } from "../Shell";
 
@@ -65,8 +65,10 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
   const en = lang === "en";
   const [scope, animate] = useAnimate();
   const [busy, setBusy] = useState(false);
-  const [folding, setFolding] = useState<false | { done: () => void }>(false);
+  const [folding, setFolding] = useState<false | { done: (natural?: boolean) => void }>(false);
   const [logoBusy, setLogoBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoRef = useRef<HTMLInputElement>(null);
   // errors show only for lines the person has left, or after they press Banao: never on an empty chit
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [tried, setTried] = useState(false);
@@ -103,8 +105,15 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
     const rects: Record<string, DOMRect> = {};
     scope.current?.querySelectorAll("[data-field]").forEach((el: Element) => { rects[(el as HTMLElement).dataset.field!] = el.getBoundingClientRect(); });
     let finished = false;
-    const skip = () => { if (finished) return; finished = true; setFolding(false); setDrum("idle"); commit("Banaya", (d) => make(d)); setBusy(false); onMade(rects); };
+    // natural: the chit has landed and the drum is still beating, so the drummer stops on his own a moment later
+    const skip = (natural = false) => {
+      if (finished) return; finished = true;
+      document.documentElement.classList.remove("folding");
+      setFolding(false); if (!natural) setDrum("idle");
+      commit("Banaya", (d) => make(d)); setBusy(false); onMade(rects);
+    };
     if (calm) { await animate(scope.current, { opacity: 0 }, { duration: 0.2 }); skip(); return; }
+    document.documentElement.classList.add("folding");
     // the long form steps back and a chit the size of a real parchi takes its place, so the fold and the
     // drop into the dhol happen where the eye already is, whatever the person had scrolled to
     animate(scope.current, { opacity: 0 }, { duration: 0.12 });
@@ -123,6 +132,24 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
     } catch (e) { toast((e as Error).message); }
     setLogoBusy(false);
   };
+  const onPhoto = async (f: File | undefined) => {
+    if (!f) return;
+    setPhotoBusy(true);
+    try {
+      const { blob, w, h } = await processPhoto(f);
+      const r = await fetch("/api/logos?kind=photo", { method: "PUT", headers: { "Content-Type": "image/webp" }, body: blob });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.message || (en ? "The photo did not upload" : "Photo nahi gayi"));
+      setBrief(en ? "Photo added" : "Photo lagayi", (x) => ({ ...x, photos: [...(x.photos || []).filter((p) => p.hash !== j.hash), { hash: j.hash, w, h }].slice(0, 3) }), "photo");
+    } catch (e) { toast((e as Error).message); }
+    setPhotoBusy(false);
+    if (photoRef.current) photoRef.current.value = "";
+  };
+  const dropPhoto = (hash: string) => commit(en ? "Photo removed" : "Photo hatayi", (d) => {
+    const nd = rebrief(d, { ...d.brief, photos: (d.brief.photos || []).filter((p) => p.hash !== hash) });
+    // a photo scene added by hand for this photo goes with it, rather than staying as an empty frame
+    return { ...nd, scenes: nd.scenes.filter((s) => !(s.type === "photo" && s.source[0] === photoKey(hash))) };
+  });
   const fromLogo = async () => {
     if (!b.logo) { fileRef.current?.click(); return; }
     const img = new Image(); img.src = "/api/logos/" + b.logo.hash; await img.decode().catch(() => null);
@@ -134,7 +161,8 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
   return (
     <div className="plank min-h-[calc(100svh-100px)] pb-40 pt-5 px-3">
       <div className="mx-auto max-w-[560px]" style={{ perspective: 1600 }}>
-        <div ref={scope} className="relative" style={{ transformStyle: "preserve-3d" }}>
+        {/* while it folds, the faded form takes no taps and no focus */}
+        <div ref={scope} className="relative" style={{ transformStyle: "preserve-3d" }} inert={busy || undefined}>
           {/* torn top edge */}
           <svg aria-hidden viewBox="0 0 100 6" preserveAspectRatio="none" className="block w-full h-3"><path d="M0 6 L0 3 L4 1 L8 4 L13 0 L18 3 L24 1 L29 4 L35 0 L41 3 L47 1 L53 4 L58 0 L64 3 L70 1 L76 4 L82 0 L88 3 L94 1 L100 4 L100 6Z" fill="var(--paper)" /></svg>
           <div data-third="1" className="paper-lines px-4 pt-2 border-x-2 border-kohl text-kohl" style={{ transformOrigin: "bottom", backfaceVisibility: "hidden" }}>
@@ -146,7 +174,7 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
               <button type="button" onClick={() => (b.logo ? fromLogo() : fileRef.current?.click())} className="relative shrink-0 w-[64px] h-[64px] rounded-full bg-mirchi border-2 border-kohl text-chai font-display text-[15px] cursor-pointer overflow-hidden" aria-label={b.logo ? (en ? "Change logo" : "Logo badlo") : (en ? "Add logo (optional)" : "Logo lagao (optional)")}>
                 {b.logo ? <img src={`/api/logos/${b.logo.hash}`} alt="" className="w-full h-full object-contain bg-chai" /> : logoBusy ? "..." : "Logo"}
               </button>
-              <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="sr-only" onChange={(e) => onLogo(e.target.files?.[0])} aria-label="Logo file" />
+              <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="sr-only" tabIndex={-1} onChange={(e) => onLogo(e.target.files?.[0])} aria-label="Logo file" />
             </div>
             {fresh && (
               <div className="mt-3 flex items-center gap-3 flex-wrap bg-chai border-2 border-dashed border-kohl px-3 py-2">
@@ -210,6 +238,22 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
               ))}
               {b.numbers.length < 4 && <button type="button" className="chip mt-2" onClick={() => setBrief("Number joda", (x) => ({ ...x, numbers: [...x.numbers, { id: "n" + nanoid(5), value: 10, prefix: "", suffix: "+", label: "", sample: false }] }), "nadd")}>+ Number</button>}
             </div>
+            <div className="py-2" data-field="photos">
+              <p className="m-0 text-[15px] font-bold text-[#4a3f2e]">{en ? "Product photos (up to 3)" : "Saaman ki photo (3 tak)"}</p>
+              <p className="m-0 text-[13px] text-[#5d5240]">{en ? "Each one gets its own scene: the photo moves slowly in a painted frame, with your new price stamped on it." : "Har photo ka apna scene banega: rangi frame mein dheere chalti photo, naye daam ki mohar ke saath."}</p>
+              <div className="flex flex-wrap gap-3 mt-2 items-start">
+                {(b.photos || []).map((ph, i) => (
+                  <div key={ph.hash} className="flex flex-col items-center gap-1">
+                    <img src={`/api/logos/${ph.hash}`} alt={`${en ? "Product photo" : "Saaman ki photo"} ${i + 1}`} className="w-[72px] h-[72px] object-cover border-2 border-kohl bg-chai hard" />
+                    <button type="button" className="chip !px-2 text-[13px]" onClick={() => dropPhoto(ph.hash)} aria-label={`${en ? "Remove photo" : "Photo hatao"} ${i + 1}`}>× {en ? "Remove" : "Hatao"}</button>
+                  </div>
+                ))}
+                {(b.photos || []).length < 3 && (
+                  <button type="button" className="chip w-[72px] h-[72px] !p-0 grid place-items-center text-[15px] leading-tight border-dashed" onClick={() => photoRef.current?.click()} disabled={photoBusy} aria-label={en ? "Add a product photo" : "Saaman ki photo lagao"}>{photoBusy ? "..." : <span>+<br />Photo</span>}</button>
+                )}
+              </div>
+              <input ref={photoRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => onPhoto(e.target.files?.[0])} aria-label={en ? "Photo file" : "Photo file"} />
+            </div>
             <Line label={en ? "Offer: old price, new price, until when" : "Offer: purana daam, naya daam, kab tak"} id="offer" hint={en ? "Both prices give a price-cut scene. A date gives a countdown." : "Dono daam bharo toh daam-kata scene banega. Tareekh bharo toh ulti ginti."}>
               <div className="flex flex-wrap gap-2">
                 <input type="number" className={inputCls + " !w-28"} placeholder="₹240" aria-label={en ? "Old price" : "Purana daam"} value={b.offer?.oldPrice ?? ""} onChange={(e) => setBrief("Purana daam", (x) => ({ ...x, offer: { ...x.offer, oldPrice: e.target.value === "" ? undefined : Number(e.target.value) } }), "op")} />
@@ -265,16 +309,18 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
 
       {folding && <FoldChit brief={b} onDone={folding.done} />}
       {/* the stamp bar: the drummer stands at its left, Banao is the stamp at its right */}
-      <div className="fixed inset-x-0 bottom-0 z-30 bg-kohl border-t-4 border-haldi">
+      <div className="studio-bar fixed inset-x-0 bottom-0 z-30 bg-kohl border-t-4 border-haldi">
         <div className="mx-auto max-w-[560px] flex items-center gap-3 pl-[84px] pr-3 py-2 min-h-[76px]">
           <div className="flex-1 min-w-0 text-chai leading-tight" role="status" aria-live="polite">
-            {missing
+            {busy
+              ? <span className="block font-bold text-[15px]">{en ? "Folding the chit into the drum…" : "Parchi dhol mein ja rahi hai…"}</span>
+              : missing
               ? <><span className="block text-[13px] opacity-80">{en ? `${done} of 4 ready` : `${done}/4 taiyaar`}</span><span className="block font-bold text-[15px]">{missing}</span></>
               : <span className="block font-bold text-[15px]">{doc.scenes.length ? (en ? "Changes apply live. Make again to rebuild." : "Badlaav seedha lag gaye. Dobara banana ho toh dabao.") : (en ? "All set. Press Make." : "Sab taiyaar. Banao dabao!")}</span>}
           </div>
-          <button type="button" onClick={banao} disabled={busy} aria-disabled={!!missing || undefined}
-            className={`tin-btn mirchi text-[22px] font-display px-6 rotate-[-3deg] shrink-0 ${missing ? "opacity-70" : ""}`}>
-            {doc.scenes.length ? (en ? "Make again" : "Phir banao") : (en ? "Make" : "Banao")}
+          <button type="button" onClick={banao} disabled={busy} aria-disabled={!!missing || undefined} aria-busy={busy || undefined}
+            className={`tin-btn mirchi text-[22px] font-display px-6 rotate-[-3deg] shrink-0 ${missing ? "opacity-70" : ""} ${busy ? "!bg-tin !text-kohl" : ""}`}>
+            {busy ? (en ? "Making…" : "Ban raha hai…") : doc.scenes.length ? (en ? "Make again" : "Phir banao") : (en ? "Make" : "Banao")}
           </button>
         </div>
       </div>
@@ -302,7 +348,7 @@ function ChitFace({ brief }: { brief: Brief }) {
  * each 220 ms at perspective 1600), then drops along a short toss arc into the drummer's dhol while he beats
  * three times. Any tap or key skips straight to the wall.
  */
-function FoldChit({ brief, onDone }: { brief: Brief; onDone: () => void }) {
+function FoldChit({ brief, onDone }: { brief: Brief; onDone: (natural?: boolean) => void }) {
   const [scope, animate] = useAnimate();
   const { setDrum, beat } = useShell();
   const [W] = useState(() => Math.min(320, window.innerWidth - 48));
@@ -310,7 +356,7 @@ function FoldChit({ brief, onDone }: { brief: Brief; onDone: () => void }) {
   useEffect(() => {
     let alive = true;
     const off = () => { window.removeEventListener("keydown", end); window.removeEventListener("pointerdown", end); };
-    function end() { if (!alive) return; alive = false; off(); onDone(); }
+    function end(natural: unknown = false) { if (!alive) return; alive = false; off(); onDone(natural === true); }
     window.addEventListener("keydown", end); window.addEventListener("pointerdown", end);
     const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
     (async () => {
@@ -332,8 +378,11 @@ function FoldChit({ brief, onDone }: { brief: Brief; onDone: () => void }) {
       ]);
       if (!alive) return;
       animate(scope.current, { scale: 0.05, opacity: 0 }, { duration: 0.09 });
-      beat(); await wait(120); beat(); await wait(120); beat(); await wait(260);
-      end();
+      // the wall starts pinning posters on the first beat; the other two beats play over it, then he rests
+      beat();
+      window.setTimeout(beat, 120); window.setTimeout(beat, 240); window.setTimeout(() => setDrum("idle"), 620);
+      await wait(60);
+      end(true);
     })();
     return () => { alive = false; off(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

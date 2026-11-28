@@ -90,7 +90,27 @@ export async function claimGuest(memberId: string) {
   return moved;
 }
 
-export function isAdmin(a: Actor | null) {
+function isAdminEmail(a: Actor | null) {
   if (!a?.email) return false;
   return (process.env.ADMIN_EMAILS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).includes(a.email.toLowerCase());
+}
+
+/** The review desk opens for a member listed in ADMIN_EMAILS, or for anyone holding the ADMIN_TOKEN key (12 h cookie). */
+export const ADMIN_COOKIE = "dh_admin";
+export async function isAdmin(a: Actor | null) {
+  if (isAdminEmail(a)) return true;
+  const v = unsign((await cookies()).get(ADMIN_COOKIE)?.value);
+  if (!v || !process.env.ADMIN_TOKEN) return false;
+  const [tag, exp, keyTag] = v.split(":");
+  return tag === "admin" && Number(exp) > Date.now() && keyTag === sha256(process.env.ADMIN_TOKEN).slice(0, 12);
+}
+export function checkAdminKey(key: string) {
+  const want = process.env.ADMIN_TOKEN;
+  if (!want || want.length < 16) return false;
+  const a = Buffer.from(sha256(key)), b = Buffer.from(sha256(want));
+  return timingSafeEqual(a, b);
+}
+export async function startAdmin() {
+  const exp = Date.now() + 12 * 3600 * 1000;
+  (await cookies()).set(ADMIN_COOKIE, sign(`admin:${exp}:${sha256(process.env.ADMIN_TOKEN || "").slice(0, 12)}`), { ...cookieBase, sameSite: "strict", maxAge: 12 * 3600 });
 }

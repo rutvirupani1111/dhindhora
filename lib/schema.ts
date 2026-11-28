@@ -1,5 +1,6 @@
 // zod schemas shared by client and server. Unknown keys are stripped; a doc that fails is never stored.
 import { z } from "zod";
+import { RENDERERS } from "@/packages/renderer/core";
 
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const style = z.enum(["truck", "cinema", "kirana", "akhbaar", "neon"]);
@@ -19,6 +20,7 @@ export const BriefSchema = z.object({
   })).max(4),
   colors: z.array(hex).max(3),
   logo: z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/), w: z.number().int().min(1).max(512), h: z.number().int().min(1).max(512), tint: z.boolean() }).optional(),
+  photos: z.array(z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/), w: z.number().int().min(1).max(1280), h: z.number().int().min(1).max(1280) })).max(3).optional(),
   cta: z.object({
     text: z.string().max(40),
     phone: z.string().regex(/^\+?[0-9 ]{8,15}$/).optional().or(z.literal("")),
@@ -30,27 +32,31 @@ export const BriefSchema = z.object({
     endsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
   }).optional(),
 });
+/** Text slots are short names like head, sub, p0, lab2, cap, em. A record with any key would take junk without limit. */
+const slot = z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,11}$/);
+const fewKeys = (max: number) => (r: Record<string, unknown>) => Object.keys(r).length <= max;
 export const SceneSchema = z.object({
   id: z.string().min(1).max(12),
-  type: z.enum(["shutter", "meter", "kite", "magazine", "phone", "ladoo", "seal", "price", "countdown", "end"]),
+  type: z.enum(["shutter", "meter", "kite", "magazine", "phone", "ladoo", "seal", "price", "countdown", "end", "photo"]),
   variant: z.union([z.literal(0), z.literal(1), z.literal(2)]),
   durMs: z.number().min(500).max(12000),
   inMs: z.number().min(0).max(12000),
   speed: z.number().min(0.5).max(2),
   source: z.array(z.string().max(24)).max(12),
-  text: z.record(z.string().max(24), z.string().max(120)),
+  text: z.record(slot, z.string().max(120)).refine(fewKeys(12), "too_many_text_keys"),
   style: style.optional(),
   edited: z.array(z.string().max(24)).max(40),
   userAdded: z.boolean().optional(),
   lock: z.object({
-    rv: z.string().max(12), aspect: z.enum(["9:16", "1:1", "16:9"]), style, blocks: z.record(z.string().max(24), block),
+    rv: z.string().max(12), aspect: z.enum(["9:16", "1:1", "16:9"]), style, blocks: z.record(slot, block).refine(fewKeys(12), "too_many_blocks"),
     days: z.number().int().min(0).max(9999).optional(), qr: z.object({ n: z.number().int().max(177), bits: z.string().max(31329).regex(/^[01]*$/) }).optional(),
     sig: z.string().max(24),
   }).optional(),
 });
 export const DocSchema = z.object({
   schema: z.literal(1),
-  renderer: z.string().max(12),
+  // only a player that was really shipped: this value is written into the share page's script URL
+  renderer: z.enum(RENDERERS as unknown as [string, ...string[]]),
   brief: BriefSchema,
   seed: z.number().int().min(1).max(1e6),
   style,
@@ -60,9 +66,28 @@ export const DocSchema = z.object({
 }).superRefine((d, ctx) => {
   const total = d.scenes.reduce((a, s) => a + s.durMs, 0);
   if (total > 60500) ctx.addIssue({ code: "custom", message: "total_too_long" });
-  if (JSON.stringify(d).length > 65536) ctx.addIssue({ code: "custom", message: "doc_too_big" });
+  if (jsonbBytes(d) > DOC_BYTES) ctx.addIssue({ code: "custom", message: "doc_too_big" });
 });
 export type DocIn = z.infer<typeof DocSchema>;
+
+/** Kept under the database's 65,536-byte CHECK on doc::text, with room for number formatting. */
+export const DOC_BYTES = 63000;
+/** A separator count: jsonb prints a space after every ':' and every ',' between items. */
+function seps(v: unknown): number {
+  if (Array.isArray(v)) return Math.max(0, v.length - 1) + v.reduce((a: number, x) => a + seps(x), 0);
+  if (v && typeof v === "object") {
+    const vals = Object.values(v as Record<string, unknown>).filter((x) => x !== undefined);
+    return vals.length + Math.max(0, vals.length - 1) + vals.reduce((a: number, x) => a + seps(x), 0);
+  }
+  return 0;
+}
+/**
+ * What the database will measure: UTF-8 bytes, not characters (Devanagari is 3 bytes a letter), plus the spaces jsonb
+ * adds when it prints the doc back as text. A zod check on JSON.stringify(d).length let a 69,369-byte Hindi doc through.
+ */
+export function jsonbBytes(d: unknown) {
+  return new TextEncoder().encode(JSON.stringify(d)).length + seps(d);
+}
 
 export const projectIdRe = /^[A-Za-z0-9_-]{10}$/;
 export const CreateSchema = z.object({ id: z.string().regex(projectIdRe), doc: DocSchema });

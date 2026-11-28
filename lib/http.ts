@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "./db";
-import { sha256 } from "./auth";
+import { getActor, mintGuest, sha256, type Actor } from "./auth";
 
 export const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   NextResponse.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
@@ -22,6 +22,22 @@ export function ipKey(req: Request) {
   const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || req.headers.get("x-real-ip") || "local";
   return sha256(ip + (process.env.IP_HASH_SALT || "salt")).slice(0, 32);
 }
+
+/**
+ * The caller, or a new guest for them. A new guest costs one token from the same per-IP bucket that /api/guest uses,
+ * so a script without cookies cannot mint a fresh guest (and a fresh write budget) on every request.
+ */
+export async function actorOrGuest(req: Request): Promise<{ ok: true; actor: Actor } | { ok: false; res: Response }> {
+  const a = await getActor();
+  if (a) return { ok: true, actor: a };
+  const rl = await rateLimit("guest:ip:" + ipKey(req), 5, 3600);
+  if (rl) return { ok: false, res: rl };
+  return { ok: true, actor: await mintGuest() };
+}
+
+/** True when a write failed on a CHECK constraint, which here only ever means the doc was too big. */
+export const isCheckViolation = (e: unknown) => (e as { code?: string })?.code === "23514";
+export const tooBig = () => json({ error: "doc_too_big", message: "Video bahut lambi likhawat wali ho gayi. Kuch text chhota karo." }, 413);
 
 /** Postgres token bucket, one atomic upsert per check. Returns a 429 response when over the limit. */
 export async function rateLimit(key: string, cap: number, perSeconds: number) {

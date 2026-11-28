@@ -1,11 +1,12 @@
-// The ten scenes. Every draw is a pure function of its arguments: no Date.now, no Math.random.
+// The eleven scenes. Every draw is a pure function of its arguments: no Date.now, no Math.random.
 import type { Brief, LayoutLock, NumberItem, Scene, TextBlock } from "./core";
 import { backOut, clamp, easeInOut, easeOut, fnv1a, formatNumber, graphemesSafe, lerp, mulberry32, prog, springOut } from "./core";
-import { LINE_H, dims, safeArea, sceneNumbers, scenePoints, type Rect } from "./layout";
+import { LINE_H, dims, safeArea, sceneNumbers, scenePhoto, scenePoints, type Rect } from "./layout";
 import { textOn, type Palette } from "./styles";
 
 export type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-export type Assets = { logo?: CanvasImageSource | null };
+/** Images a frame may draw. Photos are keyed by their hash; a missing one draws a parcel in its place. */
+export type Assets = { logo?: CanvasImageSource | null; photos?: Record<string, CanvasImageSource | null | undefined> };
 export type R = {
   ctx: Ctx; W: number; H: number; S: Rect; p: Palette; scene: Scene; brief: Brief; lock: LayoutLock;
   t: number; dur: number; detail: 0 | 1 | 2; assets: Assets; rng: () => number; seed: number;
@@ -625,8 +626,92 @@ function endCard(R: R) {
   }
 }
 
+/**
+ * A product photo hung on a nail in a painted frame. It drops in on its string and settles, the picture moves slowly
+ * inside the frame (pan, zoom or tilt), and when the brief has a new price a yellow stamp lands on the corner.
+ */
+function photo(R: R) {
+  const { ctx, p, t, dur, scene, brief, W, H, S } = R;
+  const wide = W > H;
+  const { photo: ph } = scenePhoto(scene, brief);
+  const img = ph ? R.assets.photos?.[ph.hash] : null;
+  const fw = wide ? S.w * 0.54 : S.w * 0.92;
+  const fh = wide ? S.h * 0.9 : H > W ? S.h * 0.72 : S.h * 0.74;
+  const fx = wide ? S.x : W / 2 - fw / 2;
+  const fy = wide ? S.y + S.h * 0.05 : S.y + S.h * 0.02;
+  const nx = fx + fw / 2, ny = Math.max(24, fy - S.h * 0.07);
+  const drop = springOut(prog(t, 0, 700));
+  const swing = Math.sin(clamp(t / 1400) * 10) * Math.exp(-clamp(t / 1400) * 4) * 0.035;
+  const dir = R.rng() < 0.5 ? -1 : 1;
+  ctx.save();
+  ctx.translate(nx, ny + (1 - drop) * -H * 0.45); ctx.rotate(swing); ctx.translate(-nx, -ny);
+  // the nail and the string the frame hangs from
+  ctx.strokeStyle = "#1B1A17"; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(fx + fw * 0.22, fy + 8); ctx.lineTo(nx, ny); ctx.lineTo(fx + fw * 0.78, fy + 8); ctx.stroke();
+  ctx.fillStyle = "#1B1A17"; ctx.beginPath(); ctx.arc(nx, ny, 9, 0, Math.PI * 2); ctx.fill();
+  // painted moulding: accent wood, a hand-painted inner line, then the picture well
+  const m = Math.max(20, Math.min(fw, fh) * 0.05);
+  hardShadowRect(R, fx, fy, fw, fh, p.a[0], 6, 14);
+  ctx.strokeStyle = p.a[2] === p.a[0] ? p.ink : p.a[2]; ctx.lineWidth = 5;
+  ctx.strokeRect(fx + m * 0.45, fy + m * 0.45, fw - m * 0.9, fh - m * 0.9);
+  const ix = fx + m, iy = fy + m, iw = fw - 2 * m, ih = fh - 2 * m;
+  ctx.fillStyle = p.panel; ctx.fillRect(ix, iy, iw, ih);
+  ctx.save(); ctx.beginPath(); ctx.rect(ix, iy, iw, ih); ctx.clip();
+  if (img && ph) {
+    const k = clamp(t / Math.max(1, dur));
+    const cover = Math.max(iw / ph.w, ih / ph.h);
+    let zoom = 1.12, ox = 0, oy = 0, rot = 0;
+    if (scene.variant === 0) { ox = lerp(-0.9, 0.9, easeInOut(k)) * dir; oy = -0.15; }
+    else if (scene.variant === 1) { zoom = lerp(1.04, 1.24, easeInOut(k)); ox = 0.25 * dir; oy = -0.2; }
+    else { zoom = lerp(1.2, 1.08, k); oy = lerp(-0.7, 0.7, easeInOut(k)); rot = lerp(-0.03, 0.02, k) * dir; }
+    const dw = ph.w * cover * zoom, dh = ph.h * cover * zoom;
+    ctx.translate(ix + iw / 2 + (ox * (dw - iw)) / 2, iy + ih / 2 + (oy * (dh - ih)) / 2); ctx.rotate(rot);
+    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+  } else {
+    // the photo is still on its way (or was removed): a tied parcel, so the frame is never an empty hole
+    const bw = iw * 0.5, bh = ih * 0.36, bx = ix + iw / 2 - bw / 2, by = iy + ih / 2 - bh / 2;
+    hardShadowRect(R, bx, by, bw, bh, "#c9a26b", 4, 10);
+    ctx.fillStyle = "#a67c45"; ctx.fillRect(bx, by, bw, bh * 0.22);
+    ctx.strokeStyle = "#1B1A17"; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(bx + bw / 2, by); ctx.lineTo(bx + bw / 2, by + bh); ctx.moveTo(bx, by + bh * 0.6); ctx.lineTo(bx + bw, by + bh * 0.6); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.restore();
+  // the price stamp: a starburst that lands on the frame's corner
+  const o = brief.offer;
+  if (o?.newPrice != null) {
+    const sq = backOut(prog(t, 650, 380));
+    if (sq > 0) {
+      const r = Math.min(fw, fh) * 0.17;
+      const sx = fx + fw - r * 0.75, sy = fy + fh - r * 0.85;
+      const star = (dx: number) => {
+        ctx.beginPath();
+        for (let k = 0; k < 24; k++) { const ang = (k / 24) * Math.PI * 2, rr2 = k % 2 ? r * 0.84 : r; ctx.lineTo(dx + Math.cos(ang) * rr2, dx + Math.sin(ang) * rr2); }
+        ctx.closePath(); ctx.fill();
+      };
+      ctx.save(); ctx.translate(sx, sy); ctx.rotate(-0.2); ctx.scale(sq, sq);
+      ctx.fillStyle = "#1B1A17"; star(10);
+      ctx.fillStyle = "#F2B705"; star(0);
+      ctx.fillStyle = textOn("#1B1A17", "#F2B705", 48); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const newS = "₹" + o.newPrice.toLocaleString("en-IN");
+      ctx.font = `400 ${Math.min(r * 0.62, (r * 1.5) / Math.max(3, newS.length) * 1.6)}px 'Rozha One','Baloo 2',serif`;
+      ctx.fillText(newS, 0, o.oldPrice && o.oldPrice > o.newPrice ? r * 0.14 : r * 0.04);
+      if (o.oldPrice && o.oldPrice > o.newPrice) {
+        const oldS = "₹" + o.oldPrice.toLocaleString("en-IN");
+        ctx.font = `700 ${r * 0.26}px 'Baloo 2',sans-serif`;
+        ctx.fillText(oldS, 0, -r * 0.4);
+        const ow = ctx.measureText(oldS).width;
+        ctx.strokeStyle = "#D7261E"; ctx.lineWidth = r * 0.06; ctx.beginPath(); ctx.moveTo(-ow * 0.6, -r * 0.34); ctx.lineTo(ow * 0.6, -r * 0.48); ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+  const cq = easeOut(prog(t, 500, 450));
+  drawBlock(R, "cap", { alpha: cq, dy: (1 - cq) * 36 });
+}
+
 export const SCENES: Record<Scene["type"], (R: R) => void> = {
-  shutter, meter, kite, magazine, phone, ladoo, seal, price, countdown, end: endCard,
+  shutter, meter, kite, magazine, phone, ladoo, seal, price, countdown, end: endCard, photo,
 };
 
 export { dims, safeArea };

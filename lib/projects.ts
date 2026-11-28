@@ -18,9 +18,11 @@ export function clearBrand(doc: DocIn): DocIn {
     ...old,
     name: PLACEHOLDER_NAME,
     logo: undefined,
+    photos: undefined,
     cta: { text: old.cta.text, phone: "", address: "", url: "" },
   };
-  const scenes = doc.scenes.map((s) => {
+  // the photos are that shop's own goods, so their scenes leave with them
+  const scenes = doc.scenes.filter((s) => s.type !== "photo").map((s) => {
     const text: Record<string, string> = {};
     for (const [k, v] of Object.entries(s.text)) if (!secrets.some((x) => v.includes(x))) text[k] = v;
     const { lock: _drop, ...rest } = s;

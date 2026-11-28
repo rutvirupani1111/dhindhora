@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Doc } from "@/packages/renderer/core";
 import { coverTime } from "@/packages/renderer/frame";
+import { STYLES } from "@/packages/renderer/styles";
 import { idb, type Local } from "@/lib/client/idb";
 import { newProjectId } from "@/lib/client/newdoc";
 import { DocCanvas } from "./DocCanvas";
@@ -33,7 +34,7 @@ function go(router: ReturnType<typeof useRouter>, href: string) {
 /** A project shopfront: drag the shutter up 1:1, release past 35% or flick to open. */
 function ShopShutter({ row, local, onSheet, closing }: { row: Row; local?: Local; onSheet: (r: Row) => void; closing?: boolean }) {
   const router = useRouter();
-  const { calm } = useShell();
+  const { calm, lang } = useShell();
   const y = useMotionValue(0);
   const yPct = useTransform(y, (v) => `${v}%`);
   const [peek, setPeek] = useState(false);
@@ -79,9 +80,14 @@ function ShopShutter({ row, local, onSheet, closing }: { row: Row; local?: Local
           </div>
         </div>
         <motion.div className="absolute inset-0 shutter-steel flex flex-col items-center justify-center gap-2 border-b-[10px] border-kohl" style={{ y: yPct }}>
+          {/* the shop's own signboard over the shutter: its brand colours in painted bands, so shops tell apart at a glance */}
+          <div aria-hidden className="absolute inset-x-0 top-0 h-[20%] flex border-b-4 border-kohl">
+            {(row.colors?.length ? row.colors : STYLES[row.style].accents).slice(0, 3).map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}
+          </div>
           <h3 className="m-0 font-display text-[clamp(22px,6vw,30px)] text-kohl bg-chai/90 px-3 border-2 border-kohl max-w-[88%] truncate" style={{ viewTransitionName: `title-${row.id}` }}>{row.title}</h3>
           <span className="text-[15px] font-bold bg-kohl text-haldi px-2">{status}</span>
-          <span className="absolute bottom-2 right-3 text-[15px] text-kohl font-bold">upar kheecho ya tap karo</span>
+          <span className="absolute bottom-2 left-3 text-[13px] font-bold text-kohl bg-chai/85 border border-kohl px-1.5">{STYLES[row.style].label} · {row.aspect}</span>
+          <span className="absolute bottom-2 right-3 text-[15px] text-kohl font-bold">{lang === "en" ? "lift it or tap" : "upar kheecho ya tap karo"}</span>
         </motion.div>
         {closing && (
           <motion.span aria-hidden className="absolute left-1/2 top-1/2 font-display text-[44px] leading-none text-chai bg-mirchi border-4 border-kohl px-5 py-1 hard"
@@ -179,8 +185,6 @@ export function Lane({ demos }: { demos: Demo[] }) {
       <svg aria-hidden className="px-back pointer-events-none absolute inset-x-0 top-0 h-[70vh] w-full" preserveAspectRatio="xMidYMin slice" viewBox="0 0 400 300">
         <rect width="400" height="300" fill="var(--dusk)" />
         <g transform="translate(300 40)" className="lg:hidden"><rect width="56" height="36" fill="#3c2d42" stroke="#1B1A17" strokeWidth="2" /><path d="M8 36 v60 M48 36 v60 M8 66 h40" stroke="#3c2d42" strokeWidth="4" /></g>
-        <g><path d="M60 40 l18 -18 l18 18 l-18 22z" fill="#E0218A" opacity=".82" stroke="#1B1A17" /><path d="M78 62 q-10 60 30 120" stroke="#1B1A17" fill="none" /></g>
-        <g><path d="M200 70 l12 -12 l12 12 l-12 15z" fill="#F2B705" opacity=".82" stroke="#1B1A17" /><path d="M212 85 q20 50 -10 120" stroke="#1B1A17" fill="none" /></g>
       </svg>
       {/* middle depth: bunting and wires */}
       <svg aria-hidden className="px-mid pointer-events-none absolute inset-x-0 top-[38vh] h-24 w-full" preserveAspectRatio="none" viewBox="0 0 400 40">
@@ -205,7 +209,16 @@ export function Lane({ demos }: { demos: Demo[] }) {
 
       <main className="relative z-10 px-4 pb-40">
         {demos.length > 0 && <LaneHoarding demos={demos} />}
-        <p className="mx-auto max-w-[1180px] lg:pr-[calc(min(36vw,430px)_+_40px)] [text-wrap:balance] font-display text-chai text-[clamp(28px,7vw,52px)] leading-[1.05] mt-[12vh] mb-4">{t("hero")}</p>
+        <p className="mx-auto max-w-[1180px] lg:pr-[calc(min(36vw,430px)_+_40px)] [text-wrap:balance] font-display text-chai text-[clamp(28px,7vw,52px)] leading-[1.05] mt-[12vh] mb-4">
+          {/* the two kites fly from the headline's own box: above its right end, so they never sit on a word */}
+          <span className="relative inline-block">
+            {t("hero")}
+            <svg aria-hidden viewBox="0 0 96 60" className="kites absolute right-0 bottom-[calc(100%+4px)] w-[96px] h-[60px] pointer-events-none">
+              <g className="kite-a"><path d="M14 18 l14 -14 l14 14 l-14 17z" fill="#E0218A" opacity=".85" stroke="#1B1A17" strokeWidth="1.5" /><path d="M28 4 v31 M14 18 h28" stroke="#1B1A17" strokeWidth=".8" /><path d="M28 35 q4 12 16 25" stroke="#1B1A17" fill="none" strokeWidth="1" /></g>
+              <g className="kite-b"><path d="M64 26 l9 -9 l9 9 l-9 11z" fill="#F2B705" opacity=".9" stroke="#1B1A17" strokeWidth="1.5" /><path d="M73 17 v20 M64 26 h18" stroke="#1B1A17" strokeWidth=".8" /><path d="M73 37 q6 10 -2 23" stroke="#1B1A17" fill="none" strokeWidth="1" /></g>
+            </svg>
+          </span>
+        </p>
 
         {/* how it works: three painted tin signs nailed in a row, so nobody has to guess */}
         <section className="mx-auto max-w-[1180px] mb-6" aria-labelledby="how">
