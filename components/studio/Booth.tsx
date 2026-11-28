@@ -14,6 +14,8 @@ import { assetsFor } from "../DocCanvas";
 import { useShell } from "../Shell";
 
 const fmt = (ms: number) => { const s = Math.max(0, ms) / 1000; return `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`; };
+/** The booth's clock: m:ss.s, short enough that Chalao, the clock, help and Bhejo share one row on a 360 px phone. */
+const clock = (ms: number) => { const s = Math.max(0, ms) / 1000; return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`; };
 const snap = (ms: number) => { const r = Math.round(ms / 500) * 500; if (Math.abs(r - ms) <= 120) { (navigator as any).vibrate?.(8); return r; } return Math.round(ms / 100) * 100; };
 
 export function Booth({ onOpenPress, onOpenBahi }: { onOpenPress: () => void; onOpenBahi: () => void }) {
@@ -206,7 +208,7 @@ export function Booth({ onOpenPress, onOpenBahi }: { onOpenPress: () => void; on
       <div className="booth-grid">
         <div ref={stageRef} className="relative min-w-0 min-h-0 flex items-center justify-center" style={{ perspective: 1700 }}>
           {/* projector beam: a flat kite-paper trapezoid just behind the screen, no blur */}
-          {pw && stage && <div aria-hidden className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-haldi kite-paper opacity-[.09] [clip-path:polygon(38%_0,62%_0,100%_100%,0_100%)] short-hide pointer-events-none" style={{ width: Math.min(stage.w, pw * 1.5), height: Math.min(stage.h, (pw * H) / W + 20) }} />}
+          {pw && stage && <div aria-hidden className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-haldi kite-paper opacity-[.06] [clip-path:polygon(40%_0,60%_0,100%_100%,0_100%)] short-hide pointer-events-none" style={{ width: Math.min(stage.w, pw * 1.28), height: Math.min(stage.h, (pw * H) / W + 16) }} />}
           <motion.div ref={wrapRef} className="relative border-4 border-kohl hard-lg bg-kohl" style={{ rotateY: rotY, opacity: fade, transformOrigin: "50% 50%", width: pw ?? "min(100%, 300px)", backfaceVisibility: "hidden" }}>
             <canvas ref={canvasRef} className="block w-full touch-pan-y cursor-pointer" style={{ aspectRatio: `${W}/${H}` }}
               onPointerDown={onPDown} onPointerUp={onPUp} onPointerCancel={() => (g.current = null)}
@@ -219,8 +221,8 @@ export function Booth({ onOpenPress, onOpenBahi }: { onOpenPress: () => void; on
           <div className="booth-controls flex items-center gap-2 justify-center flex-wrap">
             {/* fixed width, so the timecode beside it never jumps when Chalao turns into Roko */}
             <button className="tin-btn !px-2 w-[92px] shrink-0" onClick={() => setPlaying((p) => !p)} aria-label={playing ? (en ? "Pause" : "Roko") : (en ? "Play" : "Chalao")}>{playing ? (en ? "Pause" : "Roko") : (en ? "Play" : "Chalao")}</button>
-            <span className="mono text-[13px] bg-kohl text-chai px-2 py-1 border-2 border-chai inline-block whitespace-nowrap text-center" aria-live="off">{fmt(t)}<span className="opacity-70 hidden min-[420px]:inline"> / {(total / 1000).toFixed(1)}s</span></span>
-            <button className={`chip shrink-0 ${hint ? "!bg-haldi" : ""}`} aria-expanded={helpOpen} aria-haspopup="dialog" onClick={() => setHelpOpen((o) => !o)} aria-label={en ? "How to edit here" : "Yahan kaise sajayein"}>{hint ? (en ? "? How" : "? Kaise") : "?"}</button>
+            <span className="mono text-[13px] bg-kohl text-chai px-2 py-1 border-2 border-chai inline-block whitespace-nowrap text-center" aria-live="off" title={fmt(t)}>{clock(t)}<span className="opacity-70 hidden min-[440px]:inline"> / {(total / 1000).toFixed(1)}s</span></span>
+            <button className={`chip shrink-0 !px-3 ${hint ? "!bg-haldi" : ""}`} aria-expanded={helpOpen} aria-haspopup="dialog" onClick={() => setHelpOpen((o) => !o)} aria-label={en ? "How to edit here" : "Yahan kaise sajayein"}>?{hint && <span className="hidden min-[440px]:inline">{en ? " How" : " Kaise"}</span>}</button>
             <button className="tin-btn mirchi !px-3 shrink-0" onClick={onOpenPress}>{en ? "Send →" : "Bhejo →"}</button>
           </div>
           <StyleRow doc={doc} t={t} playing={playing} onPick={(s, scope) => flipTo(s, STYLE_ORDER.indexOf(s) > STYLE_ORDER.indexOf(doc.style) ? 1 : -1, scope)} />
@@ -386,7 +388,7 @@ function StyleRow({ doc, t, playing, onPick }: { doc: Doc; t: number; playing: b
   }, [doc, t, playing, W, H]);
   return (
     <div className="style-row mt-2 w-full overflow-x-auto no-scrollbar">
-      <div className="style-row-in flex gap-3 justify-center min-w-max px-2 pb-1">
+      <div className="style-row-in flex gap-2 justify-center min-w-max px-1 pb-1">
         {STYLE_ORDER.map((s, i) => (
           <button key={s} aria-pressed={doc.style === s} aria-label={`Rang: ${STYLES[s].label}`}
             onClick={() => onPick(s, "all")}
@@ -394,7 +396,8 @@ function StyleRow({ doc, t, playing, onPick }: { doc: Doc; t: number; playing: b
             onContextMenu={(e) => { e.preventDefault(); setSheet(s); }}
             className={`flex flex-col items-center gap-1 bg-transparent border-0 p-0 cursor-pointer ${doc.style === s ? "" : "opacity-80"}`}>
             <canvas ref={(el) => { refs.current[i] = el; }} className={`style-thumb h-12 border-2 ${doc.style === s ? "border-haldi" : "border-kohl"}`} style={{ aspectRatio: `${W}/${H}` }} />
-            <span className={`text-[13px] leading-tight font-bold px-1 whitespace-nowrap ${doc.style === s ? "bg-haldi text-kohl" : "text-chai"}`}>{STYLES[s].label}</span>
+            {/* two short lines rather than one long one, so all five looks fit a 360 px phone without scrolling */}
+            <span className={`text-[13px] leading-[1.1] font-bold px-1 max-w-[60px] text-center ${doc.style === s ? "bg-haldi text-kohl" : "text-chai"}`}>{STYLES[s].label}</span>
           </button>
         ))}
       </div>
@@ -484,7 +487,11 @@ function Strip({ doc, t, sel, setSel, seek, move, trim, past, fut, over, onToolb
   const edge = (id: string, side: "head" | "tail") => (e: React.PointerEvent) => {
     e.stopPropagation(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const s0 = doc.scenes.find((s) => s.id === id)!; const x0 = e.clientX; const alt = e.altKey;
+    const chip = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect();
+    let moved = false;
     const mv = (ev: PointerEvent) => {
+      if (!moved && Math.abs(ev.clientX - x0) < 4) return;
+      moved = true;
       const dms = ((ev.clientX - x0) / pps) * 1000;
       commit(side === "tail" ? (alt ? "Raftaar badli" : "Poonch kaati") : "Sir kaata", (d) => patchScene(d, id, (s) => {
         if (side === "tail" && alt) { const dur = Math.max(1000, Math.min(12000, s0.durMs + dms)); const speed = Math.max(0.5, Math.min(2, (s0.durMs * s0.speed) / dur)); return markEdited(markEdited({ ...s, durMs: Math.round(dur / 100) * 100, speed: Math.round(speed * 100) / 100 }, "speed"), "durMs"); }
@@ -493,7 +500,14 @@ function Strip({ doc, t, sel, setSel, seek, move, trim, past, fut, over, onToolb
         return markEdited(markEdited({ ...s, inMs: s0.inMs + cut, durMs: s0.durMs - cut }, "inMs"), "durMs");
       }), { coalesce: "edge" + id + side + x0 });
     };
-    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up);
+      // a tap (no drag) on the part of a handle that hangs over the next scene means that scene
+      if (moved) return;
+      const k = doc.scenes.findIndex((s) => s.id === id), n = side === "head" ? k - 1 : k + 1;
+      const outside = side === "head" ? ev.clientX < chip.left : ev.clientX > chip.right;
+      if (outside && n >= 0 && n < doc.scenes.length) { setSel(doc.scenes[n].id); seek(st[n] + 1); }
+    };
     window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
   };
 
@@ -538,12 +552,17 @@ function Strip({ doc, t, sel, setSel, seek, move, trim, past, fut, over, onToolb
                     className={`relative h-full shrink-0 border-2 select-none ${sel === s.id ? "border-haldi z-10" : "border-chai/40"} ${lifted ? "z-20" : ""}`}
                     style={{ width: w, transformOrigin: "50% 0%", background: STYLES[s.style || doc.style].ground }}>
                     {/* a narrow chip shows its number and a glyph, not a name cut to "Shutt…"; the full name is in the label */}
-                    <span className="absolute left-2 top-1 right-2 truncate text-[13px] font-bold" style={{ color: STYLES[s.style || doc.style].ink }} title={SCENE_LABEL[s.type].hi}>{w < 96 ? <>{i + 1} <span aria-hidden>{SCENE_GLYPH[s.type]}</span></> : <>{i + 1}. {SCENE_LABEL[s.type].hi}</>}</span>
-                    <span className="absolute left-2 bottom-1 mono text-[11px]" style={{ color: STYLES[s.style || doc.style].ink }}>{(s.durMs / 1000).toFixed(1)}s</span>
-                    {sel === s.id && <>
-                      <div data-handle onPointerDown={edge(s.id, "head")} className="absolute -left-[19px] top-0 bottom-0 w-[44px] cursor-ew-resize flex justify-center" aria-label="Shuru kaato"><span className="w-[6px] h-full bg-haldi" /></div>
-                      <div data-handle onPointerDown={edge(s.id, "tail")} className="absolute -right-[19px] top-0 bottom-0 w-[44px] cursor-ew-resize flex justify-center" aria-label="Aakhir kaato"><span className="w-[6px] h-full bg-haldi" /></div>
-                    </>}
+                    <span className="absolute left-1.5 top-1 right-1 overflow-hidden whitespace-nowrap text-[13px] font-bold" style={{ color: STYLES[s.style || doc.style].ink }} title={SCENE_LABEL[s.type].hi}>{w < 34 ? i + 1 : w - 12 < (`${i + 1}. ${SCENE_LABEL[s.type].hi}`).length * 7.4 ? <>{i + 1} <span aria-hidden>{SCENE_GLYPH[s.type]}</span></> : <>{i + 1}. {SCENE_LABEL[s.type].hi}</>}</span>
+                    {w >= 40 && <span className="absolute left-1.5 bottom-1 mono text-[11px]" style={{ color: STYLES[s.style || doc.style].ink }}>{(s.durMs / 1000).toFixed(1)}s</span>}
+                    {sel === s.id && (() => {
+                      // the grips hang over a neighbour only as far as leaves that neighbour's middle free to tap
+                      const over = (n: number) => (n < 0 || n >= doc.scenes.length ? 19 : Math.max(0, Math.min(19, (doc.scenes[n].durMs / 1000) * pps / 2 - 8)));
+                      const oh = over(i - 1), ot = over(i + 1);
+                      return <>
+                        <div data-handle onPointerDown={edge(s.id, "head")} className="absolute top-0 bottom-0 cursor-ew-resize" style={{ left: -oh, width: oh + 25 }} aria-label="Shuru kaato"><span className="absolute top-0 bottom-0 w-[6px] bg-haldi" style={{ left: oh - 3 }} /></div>
+                        <div data-handle onPointerDown={edge(s.id, "tail")} className="absolute top-0 bottom-0 cursor-ew-resize" style={{ right: -ot, width: ot + 25 }} aria-label="Aakhir kaato"><span className="absolute top-0 bottom-0 w-[6px] bg-haldi" style={{ right: ot - 3 }} /></div>
+                      </>;
+                    })()}
                   </motion.div>
                 );
               })}
