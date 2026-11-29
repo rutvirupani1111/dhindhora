@@ -96,6 +96,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 .stage.two{flex-direction:row;justify-content:center;align-items:flex-start;gap:48px}
 .stage.two .side{width:min(380px,34vw);align-items:stretch;margin-top:8px}
 .stage.two .side>*{width:100%}
+.stage.two .side .acts{grid-template-columns:1fr}
 }
 .dock{display:none}
 @media (max-width:899px){

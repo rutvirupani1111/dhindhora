@@ -65,7 +65,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <div aria-live="polite" role="status" className="sr-only">{msg}</div>
       {toastS && (
         // in the studio it sits under the header (see .dh-toast), never over Chalao or the video; only its button takes taps
-        <div key={toastS.id} className="dh-toast fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-kohl text-chai px-4 py-2 border-2 border-chai max-w-[92vw] pointer-events-none" style={{ boxShadow: "4px 4px 0 var(--haldi)" }}>
+        <div key={toastS.id} className="dh-toast fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 bg-kohl text-chai px-4 py-2 border-2 border-chai w-max max-w-[92vw] pointer-events-none" style={{ boxShadow: "4px 4px 0 var(--haldi)" }}>
           <span>{toastS.msg}</span>
           {toastS.action && <button className="tin-btn pointer-events-auto shrink-0" onClick={() => { toastS.action!.run(); setToast(null); }}>{toastS.action.label}</button>}
         </div>
