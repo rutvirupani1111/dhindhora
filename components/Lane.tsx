@@ -84,7 +84,8 @@ function ShopShutter({ row, local, onSheet, closing }: { row: Row; local?: Local
           <div aria-hidden className="absolute inset-x-0 top-0 h-[20%] flex border-b-4 border-kohl">
             {(row.colors?.length ? row.colors : STYLES[row.style].accents).slice(0, 3).map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}
           </div>
-          <h3 className="m-0 font-display text-[clamp(22px,6vw,30px)] text-kohl bg-chai/90 px-3 border-2 border-kohl max-w-[88%] truncate" style={{ viewTransitionName: `title-${row.id}` }}>{row.title}</h3>
+          {/* a long name takes two balanced lines rather than being cut to "Gupta Mithai Bha…" */}
+          <h3 className="m-0 font-display text-[clamp(20px,5.4vw,28px)] leading-[1.12] text-center [text-wrap:balance] text-kohl bg-chai/90 px-3 border-2 border-kohl max-w-[88%]" style={{ viewTransitionName: `title-${row.id}` }}>{row.title}</h3>
           <span className="text-[15px] font-bold bg-kohl text-haldi px-2">{status}</span>
           <span className="absolute bottom-2 left-3 text-[13px] font-bold text-kohl bg-chai/85 border border-kohl px-1.5">{STYLES[row.style].label} · {row.aspect}</span>
           <span className="absolute bottom-2 right-3 text-[15px] text-kohl font-bold">{lang === "en" ? "lift it or tap" : "upar kheecho ya tap karo"}</span>

@@ -360,10 +360,10 @@ function FoldChit({ brief, onDone }: { brief: Brief; onDone: (natural?: boolean)
     window.addEventListener("keydown", end); window.addEventListener("pointerdown", end);
     const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
     (async () => {
-      await wait(60);
-      await animate("[data-flap='3']", { rotateX: -180 }, { duration: 0.22, ease: [0.65, 0, 0.35, 1] });
+      await wait(20);
+      await animate("[data-flap='3']", { rotateX: -180 }, { duration: 0.18, ease: [0.65, 0, 0.35, 1] });
       if (!alive) return;
-      await animate("[data-flap='1']", { rotateX: 180 }, { duration: 0.22, ease: [0.65, 0, 0.35, 1] });
+      await animate("[data-flap='1']", { rotateX: 180 }, { duration: 0.18, ease: [0.65, 0, 0.35, 1] });
       if (!alive || !scope.current) return;
       const box = (scope.current as HTMLElement).getBoundingClientRect();
       const dhol = document.querySelector(".drum-dock .d-dhol")?.getBoundingClientRect();
@@ -371,17 +371,15 @@ function FoldChit({ brief, onDone }: { brief: Brief; onDone: (natural?: boolean)
       const dx = tx - (box.left + box.width / 2), dy = ty - (box.top + box.height / 2);
       setDrum("beat");
       // x glides out fast, y first lifts and then falls: two eases on two axes draw the arc
-      await Promise.all([
-        animate(scope.current, { x: dx }, { duration: 0.38, ease: [0.25, 0.1, 0.4, 1] }),
-        animate(scope.current, { y: dy }, { duration: 0.38, ease: [0.45, -0.55, 0.85, 0.6] }),
-        animate(scope.current, { scale: 0.25, rotate: -24 }, { duration: 0.38, ease: [0.4, 0, 0.6, 1] }),
-      ]);
+      animate(scope.current, { x: dx }, { duration: 0.38, ease: [0.25, 0.1, 0.4, 1] });
+      animate(scope.current, { y: dy }, { duration: 0.38, ease: [0.45, -0.55, 0.85, 0.6] });
+      animate(scope.current, { scale: 0.25, rotate: -24 }, { duration: 0.38, ease: [0.4, 0, 0.6, 1] });
+      // the chit is nearly in the dhol: the first beat lands and the wall starts pinning posters while the other two
+      // beats play over it, so there is no empty stretch between the drop and the first poster
+      await wait(290);
       if (!alive) return;
-      animate(scope.current, { scale: 0.05, opacity: 0 }, { duration: 0.09 });
-      // the wall starts pinning posters on the first beat; the other two beats play over it, then he rests
       beat();
       window.setTimeout(beat, 120); window.setTimeout(beat, 240); window.setTimeout(() => setDrum("idle"), 620);
-      await wait(60);
       end(true);
     })();
     return () => { alive = false; off(); };

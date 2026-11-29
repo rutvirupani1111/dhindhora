@@ -7,6 +7,17 @@ export async function generateStaticParams() { return []; }
 
 const ICON = '<link rel="icon" href="/icon.svg" type="image/svg+xml">';
 
+/**
+ * The site's public address for og:image. This page is rendered once and cached, outside any real request, so
+ * req.url carries a build-time host (it printed http://localhost:3000, which no WhatsApp preview can fetch).
+ */
+function siteOrigin(req: Request) {
+  const env = process.env.NEXT_PUBLIC_SITE_URL;
+  if (env && /^https:\/\/[^/]+$/.test(env.replace(/\/$/, ""))) return env.replace(/\/$/, "");
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return "https://" + process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  return new URL(req.url).origin;
+}
+
 function notFoundPage() {
   return new Response(
     `<!doctype html><html lang="hi-Latn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Yahan kuch nahi | Dhindhora</title>${ICON}
@@ -50,7 +61,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const [aw, ah] = doc.aspect === "9:16" ? [9, 16] : doc.aspect === "1:1" ? [1, 1] : [16, 9];
   const title = escHtml(p.title);
   const desc = escHtml(doc.brief.oneLiner || "Dhindhora pe bana dhindhora");
-  const origin = new URL(req.url).origin;
+  const origin = siteOrigin(req);
   const og = `${origin}/api/og/${p.id}?v=${p.published_version}`;
   const canRemix = p.visibility === "public";
   const acts = actions(doc);
