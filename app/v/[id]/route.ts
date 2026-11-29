@@ -34,19 +34,25 @@ function waDigits(phone: string) {
   return d.length === 10 ? "91" + d : d.replace(/^0+/, "");
 }
 
-/** What the person holding the link can do about the shop, from the brief alone. */
-function actions(doc: { brief: { cta: { phone?: string; address?: string; url?: string } } }) {
+/**
+ * What the person holding the link can do about the shop, from the brief alone. `short` is the phone dock, where up to
+ * four buttons share 360 px, so each one gets a one-word label under its sign.
+ */
+function actions(doc: { brief: { cta: { phone?: string; address?: string; url?: string } } }, short = false) {
   const c = doc.brief.cta;
   const out: string[] = [];
+  const a = (cls: string, href: string, rel: string, sign: string, long: string, word: string) =>
+    `<a class="act ${cls}" href="${href}"${rel}${short ? ` aria-label="${long}"` : ""}><span aria-hidden="true">${sign}</span> ${short ? `<b aria-hidden="true">${word}</b>` : long}</a>`;
+  const ext = ' rel="noopener noreferrer" target="_blank"';
   if (c.phone && /[0-9]{8,}/.test(c.phone.replace(/\s/g, ""))) {
-    out.push(`<a class="act call" href="tel:${escHtml(c.phone.replace(/[^0-9+]/g, ""))}"><span aria-hidden="true">&#9742;</span> Call karo</a>`);
-    out.push(`<a class="act wa" href="https://wa.me/${waDigits(c.phone)}" rel="noopener noreferrer" target="_blank"><span aria-hidden="true">&#9993;</span> WhatsApp karo</a>`);
+    out.push(a("call", `tel:${escHtml(c.phone.replace(/[^0-9+]/g, ""))}`, "", "&#9742;", "Call karo", "Call"));
+    out.push(a("wa", `https://wa.me/${waDigits(c.phone)}`, ext, "&#9993;", "WhatsApp karo", "WhatsApp"));
   }
   if (c.address && c.address.trim()) {
-    out.push(`<a class="act map" href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(c.address.trim())}" rel="noopener noreferrer" target="_blank"><span aria-hidden="true">&#10148;</span> Raasta dekho</a>`);
+    out.push(a("map", `https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(c.address.trim())}`, ext, "&#10148;", "Raasta dekho", "Raasta"));
   }
   if (c.url && /^https?:\/\//.test(c.url)) {
-    out.push(`<a class="act link" href="${escHtml(c.url)}" rel="nofollow ugc noopener noreferrer" target="_blank"><span aria-hidden="true">&#8599;</span> Dukaan ka link</a>`);
+    out.push(a("link", escHtml(c.url), ' rel="nofollow ugc noopener noreferrer" target="_blank"', "&#8599;", "Dukaan ka link", "Link"));
   }
   return out.join("");
 }
@@ -65,6 +71,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const og = `${origin}/api/og/${p.id}?v=${p.published_version}`;
   const canRemix = p.visibility === "public";
   const acts = actions(doc);
+  const dock = acts ? actions(doc, true) : "";
+  // a tall or square video sits beside the shop card on a wide screen, so Call and WhatsApp are in view at once
+  const side = doc.aspect !== "16:9";
   const addr = (doc.brief.cta.address || "").trim();
   const bulbs = Array.from({ length: 14 }, (_, i) => `<i style="--i:${i}"></i>`).join("");
   const maxW = doc.aspect === "16:9" ? "min(92vw, 880px)" : doc.aspect === "1:1" ? "min(92vw, 560px)" : "min(86vw, 400px, calc((100svh - 220px) * 9 / 16))";
@@ -80,7 +89,22 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 *{box-sizing:border-box}body{margin:0;min-height:100svh;background:var(--dusk);color:var(--chai);font:700 16px "Baloo 2",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;overflow-x:hidden;padding-bottom:calc(10vh + 16px)}
 .ground{position:fixed;left:0;right:0;bottom:0;height:10vh;z-index:-1;pointer-events:none;background:repeating-linear-gradient(90deg,#3a2a3f 0 46px,#33243a 46px 48px);border-top:3px solid var(--kohl)}
 .tank{position:fixed;z-index:-1;right:6vw;top:7vh;width:92px;height:150px;pointer-events:none}
-@media (max-width:720px){.tank{display:none}}
+@media (max-width:1099px){.tank{display:none}}
+.stage{width:100%;display:flex;flex-direction:column;align-items:center}
+.watch,.side{display:flex;flex-direction:column;align-items:center}
+@media (min-width:900px){
+.stage.two{flex-direction:row;justify-content:center;align-items:flex-start;gap:48px}
+.stage.two .side{width:min(380px,34vw);align-items:stretch;margin-top:8px}
+.stage.two .side>*{width:100%}
+}
+.dock{display:none}
+@media (max-width:899px){
+body.docked{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--kohl);border-top:3px solid var(--haldi)}
+.dock .act{flex-direction:column;gap:0;min-height:58px;padding:4px 2px;font-size:15px;line-height:1.1;box-shadow:none;border-color:var(--chai)}
+.dock .act b{font-weight:700}
+body.docked .shop .acts,body.docked .end .acts{display:none}
+}
 header{position:relative;width:100%;display:flex;justify-content:space-between;align-items:center;padding:12px 16px}
 header a{color:var(--chai);font-family:"Yatra One",serif;font-size:22px;text-decoration:none;min-height:44px;display:flex;align-items:center}
 .demo{background:var(--haldi);color:var(--kohl);padding:4px 10px;font-size:14px;box-shadow:3px 3px 0 var(--kohl)}
@@ -111,20 +135,21 @@ form{display:grid;gap:8px;margin-top:6px}select,textarea{font:500 16px "Baloo 2"
 #rmsg{color:var(--chai)}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-</style></head><body>
+</style></head><body${dock ? ' class="docked"' : ""}>
 <div class="ground" aria-hidden="true"></div>
 <svg class="tank" aria-hidden="true" viewBox="0 0 92 150"><path d="M14 62 L10 148 M78 62 L82 148 M14 92 H78 M12 122 H80" stroke="#3c2d42" stroke-width="5" fill="none"/><path d="M70 64 v84 M64 74 h12 M64 88 h12 M64 102 h12 M64 116 h12 M64 130 h12" stroke="#4a3a50" stroke-width="3" fill="none"/><path d="M30 64 v20 h-18 v64" stroke="#4a3a50" stroke-width="5" fill="none"/><rect x="6" y="14" width="80" height="50" rx="6" fill="#3c2d42" stroke="#1B1A17" stroke-width="3"/><path d="M6 30 H86 M6 46 H86" stroke="#33243a" stroke-width="3"/><ellipse cx="46" cy="14" rx="40" ry="7" fill="#4a3a50" stroke="#1B1A17" stroke-width="3"/><rect x="38" y="2" width="16" height="7" fill="#4a3a50" stroke="#1B1A17" stroke-width="2"/></svg>
 <header><a href="/">ढिंढोरा Dhindhora</a>${p.is_demo ? '<span class="demo">Demo: kaalpanik dukaan</span>' : ""}</header>
-<div class="hoarding"><div class="bulbs" aria-hidden="true">${bulbs}</div>
+<main class="stage${side ? " two" : ""}"><div class="watch"><div class="hoarding"><div class="bulbs" aria-hidden="true">${bulbs}</div>
 <div class="face"><canvas id="stage" role="img" aria-label="${title}: bina awaaz ki promo video"></canvas></div></div>
 <div class="pole" aria-hidden="true"></div>
 <div class="ctrl"><button id="pp" type="button" aria-label="Play">Chalao</button>
-<input id="scrub" type="range" min="0" step="1" value="0" aria-label="Video ka samay"><span id="tc" class="tc">0:00.0</span></div>
-<section class="shop" aria-label="Dukaan"><h1>${title}</h1>${doc.brief.oneLiner ? `<p>${desc}</p>` : ""}${addr ? `<p>${escHtml(addr)}</p>` : ""}${acts ? `<div class="acts">${acts}</div>` : ""}</section>
+<input id="scrub" type="range" min="0" step="1" value="0" aria-label="Video ka samay"><span id="tc" class="tc">0:00.0</span></div></div>
+<div class="side"><section class="shop" aria-label="Dukaan"><h1>${title}</h1>${doc.brief.oneLiner ? `<p>${desc}</p>` : ""}${addr ? `<p>${escHtml(addr)}</p>` : ""}${acts ? `<div class="acts">${acts}</div>` : ""}</section>
 <div id="endtag" class="end" hidden><p>Ye video Dhindhora pe bana. Apna banao</p>
 ${acts ? `<div class="acts" style="margin:0 0 12px">${acts}</div>` : ""}<a class="btn" href="/">Apna banao</a> <button id="remix" type="button" hidden>Remix karo${p.remix_count >= 1 ? ` (${p.remix_count} remix)` : ""}</button></div>
 <details><summary>Report karo</summary><form id="report"><select name="reason" aria-label="Wajah"><option value="impersonation">Kisi aur ki dukaan ban ke</option><option value="misleading">Jhootha offer</option><option value="offensive">Gandi baat</option><option value="spam">Spam</option><option value="other">Kuch aur</option></select>
-<textarea name="note" maxlength="500" rows="2" aria-label="Note (optional)" placeholder="Note (optional)"></textarea><button type="submit">Bhejo</button><span id="rmsg" role="status"></span></form></details>
+<textarea name="note" maxlength="500" rows="2" aria-label="Note (optional)" placeholder="Note (optional)"></textarea><button type="submit">Bhejo</button><span id="rmsg" role="status"></span></form></details></div></main>
+${dock ? `<nav class="dock" aria-label="Dukaan se baat karo">${dock}</nav>` : ""}
 <script type="application/json" id="doc">${inlineJson({ id: p.id, doc, canRemix })}</script>
 <script type="module" src="/r/${escHtml(rv)}/player.js"></script>
 </body></html>`;
