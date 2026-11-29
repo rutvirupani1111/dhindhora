@@ -1,15 +1,17 @@
 "use client";
 import { animate, motion, useMotionValue } from "motion/react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { REGIONAL, REGIONAL_LANGS, type RegionalLang } from "@/packages/renderer/core";
 import { coverTime, totalMs } from "@/packages/renderer/frame";
 import { PRESETS, handOff, probeFormat, renderVideo, type Preset, type Probe } from "@/lib/client/export";
-import { loadStyleFonts } from "@/lib/client/fonts";
+import { loadDocFonts } from "@/lib/client/fonts";
 import { useStudio } from "@/lib/client/store";
 import { DocCanvas, assetsFor, assetsLoaded } from "../DocCanvas";
 import { useShell } from "../Shell";
 
-export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void }) {
+export function Press({ id, onOpenBooth, ai = false }: { id: string; onOpenBooth: () => void; ai?: boolean }) {
   const doc = useStudio((s) => s.doc)!;
   const version = useStudio((s) => s.version);
   const visibility = useStudio((s) => s.visibility);
@@ -29,6 +31,9 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
   const [review, setReview] = useState<{ hidden: boolean; appealed: boolean } | null>(null);
   const [appealBusy, setAppealBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
+  const router = useRouter();
+  // the language being written for the Bhasha shelf, while the copy is made
+  const [bhasha, setBhasha] = useState<RegionalLang | null>(null);
   const crank = useMotionValue(0);
   const lastBeat = useRef(0);
   const total = totalMs(doc);
@@ -56,8 +61,8 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
     if (preset.id === "status" && total > 30000 && !cut30) { toast(en ? "Status takes 30 s. Pick First 30 s or the Reel preset" : "Status 30 sec tak. Pehle 30 sec ya Reel preset chuno"); return; }
     setFile(null);
     await useStudio.getState().flush();
-    await loadStyleFonts(doc.style);
-    for (const s of doc.scenes) if (s.style) await loadStyleFonts(s.style);
+    // the style's fonts, any scene's own style, and the script a translated copy is written in
+    await loadDocFonts(doc);
     // every photo and the logo must be in before frame 1, or the file would carry an empty parcel
     await assetsLoaded(doc);
     abort.current = new AbortController();
@@ -103,6 +108,38 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
   const unpublish = async () => {
     const r = await fetch(`/api/projects/${id}/unpublish`, { method: "POST" });
     if (r.ok) { setMeta({ visibility: "private", publishedVersion: null }); toast(en ? "Link closed" : "Link band"); }
+  };
+  /** Bhasha: a copy of this promo in another language opens as its own shop. This one is only read, never changed. */
+  const translate = async (l: RegionalLang) => {
+    if (bhasha || prog) return;
+    setBhasha(l);
+    await useStudio.getState().flush();
+    const st = useStudio.getState();
+    if (!st.id || st.version === 0 || st.sync === "failed" || st.sync === "conflict") {
+      setBhasha(null);
+      toast(en ? "Let it save first, then pick a language." : "Pehle save hone do, phir bhasha chuno.");
+      return;
+    }
+    setDrum("drum", en ? `Writing it in ${REGIONAL[l].en}` : `${REGIONAL[l].en} mein likh rahe hain`);
+    const beats = window.setInterval(beat, 420);
+    try {
+      const r = await fetch(`/api/projects/${st.id}/translate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: l }), signal: AbortSignal.timeout(50000) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.id) {
+        setDrum("wave"); setTimeout(() => setDrum("idle"), 1200);
+        toast(en ? `The ${REGIONAL[l].en} copy is ready. The original is unchanged.` : `${REGIONAL[l].native} wali nakal taiyaar. Asli waisi hi hai.`);
+        router.push(`/studio/${j.id}?at=board&bhasha=1`);
+        return;
+      }
+      setDrum("idle");
+      toast(j.message || (en ? "The copy could not be made. Try again in a while." : "Nakal nahi ban paayi. Thodi der mein phir try karo."));
+    } catch {
+      setDrum("idle");
+      toast(en ? "The copy could not be made. Try again in a while." : "Nakal nahi ban paayi. Thodi der mein phir try karo.");
+    } finally {
+      clearInterval(beats);
+      setBhasha(null);
+    }
   };
   const copy = async (url: string) => { try { await navigator.clipboard.writeText(url); toast(en ? "Link copied" : "Link copy ho gaya"); } catch { toast(url); } };
 
@@ -243,6 +280,36 @@ export function Press({ id, onOpenBooth }: { id: string; onOpenBooth: () => void
           </div>
         </section>
       </div>
+
+      {ai && (
+        <section className="mx-auto max-w-[900px] mt-6 bg-chai text-kohl border-4 border-kohl hard-lg p-4" aria-labelledby="press-bhasha" aria-busy={!!bhasha || undefined}>
+          <h2 id="press-bhasha" className="m-0 font-display text-[24px] leading-tight"><span className="font-poster text-mirchi mr-2">C</span>{en ? "In your customers' language" : "Apni bhasha mein"}</h2>
+          <p className="mt-1 mb-3 text-[15px]">{en
+            ? "Pick a language: a copy of this promo opens with every line in it. Prices, phone, link and dates stay the same, and this one stays as it is."
+            : "Bhasha chuno: is promo ki ek nakal khulegi, har line us bhasha mein. Daam, phone, link aur tareekh wahi rahenge, aur ye wali waisi hi rahegi."}</p>
+          {/* a shelf of painted tin boards, one per language, each named in its own script */}
+          <div className="relative pb-3">
+            <div className="grid grid-cols-2 min-[520px]:grid-cols-4 gap-x-3 gap-y-4" role="list">
+              {REGIONAL_LANGS.filter((l) => l !== doc.brief.lang).map((l) => (
+                <div role="listitem" key={l}>
+                  <button type="button" onClick={() => translate(l)} disabled={!!bhasha || !!prog} aria-busy={bhasha === l || undefined}
+                    aria-label={en ? `Make a ${REGIONAL[l].en} copy` : `${REGIONAL[l].en} mein nakal banao`}
+                    className={`relative w-full min-h-[72px] px-2 pt-3 pb-2 border-2 border-kohl rounded-[6px] cursor-pointer flex flex-col items-center justify-center leading-tight hard disabled:cursor-not-allowed ${bhasha === l ? "bg-haldi" : "bg-[#F1E3C9]"} ${bhasha && bhasha !== l ? "opacity-50" : ""}`}>
+                    <span aria-hidden className="absolute left-2 top-1.5 w-2 h-2 rounded-full bg-tin border border-kohl" />
+                    <span aria-hidden className="absolute right-2 top-1.5 w-2 h-2 rounded-full bg-tin border border-kohl" />
+                    <span lang={l} className="text-[21px] font-bold">{REGIONAL[l].native}</span>
+                    <span className="text-[12px] font-bold text-[#4a3f2e]">{bhasha === l ? (en ? "Writing…" : "Likh rahe hain…") : REGIONAL[l].en}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div aria-hidden className="absolute -left-4 -right-4 bottom-0 h-3 border-y-2 border-kohl" style={{ background: "repeating-linear-gradient(90deg, #8a5a2b 0 46px, #7a4e24 46px 48px)" }} />
+          </div>
+          <p className="m-0 mt-2 text-[12px] text-[#4a3f2e]" role="status">{bhasha
+            ? (en ? `Writing every line in ${REGIONAL[bhasha].en}. This takes a few seconds.` : `Har line ${REGIONAL[bhasha].native} mein likh rahe hain. Kuch second lagenge.`)
+            : (en ? "The words go to Google Gemini to be translated. On its free plan Google may use them to improve its products." : "Shabd anuvaad ke liye Google Gemini ko jaate hain. Muft plan pe Google inhe apne products sudharne mein le sakta hai.")}</p>
+        </section>
+      )}
 
       {/* the press bar: says what is happening, the drummer stands at its left */}
       <div className="studio-bar fixed inset-x-0 bottom-0 z-30 bg-kohl border-t-4 border-haldi">

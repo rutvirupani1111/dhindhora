@@ -2,11 +2,13 @@
 import { Reorder, useAnimate, useDragControls } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import type { Brief, Doc, NumberItem } from "@/packages/renderer/core";
-import { nanoid, photoKey } from "@/packages/renderer/core";
-import { make, rebrief, validateBrief } from "@/lib/client/edit";
+import { REGIONAL, isRegional, nanoid, photoKey } from "@/packages/renderer/core";
+import { fieldValue, make, mergeFill, rebrief, validateBrief } from "@/lib/client/edit";
+import type { Fill } from "@/lib/fill";
 import { logoColours, processLogo, processPhoto } from "@/lib/client/logo";
 import { useStudio } from "@/lib/client/store";
 import { useShell } from "../Shell";
+import { BolKe } from "./BolKe";
 
 const TIN_LIDS = ["#D7261E", "#F07F13", "#F2B705", "#3F8F3A", "#00707A", "#E0218A", "#1B1A17", "#7A3E9D"];
 const PREFIX: NumberItem["prefix"][] = ["", "₹", "Rs", "#"];
@@ -28,7 +30,7 @@ const EXAMPLE = (b: Brief): Brief => ({
   offer: { oldPrice: 480, newPrice: 384 },
 });
 
-function Line({ label, err, children, hl, id, ok, hint }: { label: string; err?: string; children: React.ReactNode; hl?: boolean; id?: string; ok?: boolean; hint?: string }) {
+function Line({ label, err, children, hl, id, ok, hint, filled }: { label: string; err?: string; children: React.ReactNode; hl?: boolean; id?: string; ok?: boolean; hint?: string; filled?: boolean }) {
   return (
     <div data-field={id} className={`py-2 ${hl ? "bg-haldi/40" : ""}`}>
       <label className="flex items-center gap-2 text-[15px] font-bold text-[#4a3f2e] mb-0.5">
@@ -38,7 +40,9 @@ function Line({ label, err, children, hl, id, ok, hint }: { label: string; err?:
         {label}
       </label>
       {hint && <p className="m-0 text-[13px] text-[#5d5240]">{hint}</p>}
-      <div className={err ? "border-b-[3px] border-mirchi" : ""}>{children}</div>
+      {/* a line Gemini filled carries a haldi underline until the owner changes it: check it once */}
+      <div className={err ? "border-b-[3px] border-mirchi" : filled ? "border-b-[3px] border-haldi" : ""}>{children}</div>
+      {filled && !err && <span className="sr-only">Awaaz se bhara gaya, ek baar dekh lo</span>}
       {err && <p className="m-0 text-[15px] text-mirchi font-bold" role="alert">{err}</p>}
     </div>
   );
@@ -58,7 +62,7 @@ const Grip = () => (
 );
 const inputCls = "w-full min-h-[44px] bg-transparent border-0 border-b-2 border-kohl/30 px-1 text-[17px] text-kohl outline-none focus:border-genda";
 
-export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) => void }) {
+export function Parchi({ onMade, ai = false }: { onMade: (rects: Record<string, DOMRect>) => void; ai?: boolean }) {
   const doc = useStudio((s) => s.doc)!;
   const commit = useStudio((s) => s.commit);
   const { setDrum, beat, calm, toast, lang } = useShell();
@@ -77,6 +81,19 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
   const { errors: allErrors, missing } = validateBrief(b);
   const errors = Object.fromEntries(Object.entries(allErrors).filter(([k]) => tried || touched[k] || touched[k.split(".")[0]])) as Record<string, string>;
   const touch = (k: string) => () => setTouched((t) => (t[k] ? t : { ...t, [k]: true }));
+  // fields the last voice or message fill wrote, with the value it wrote: the underline stays while they still match,
+  // so Undo or a hand edit takes it away by itself
+  const [marks, setMarks] = useState<Record<string, string>>({});
+  const filled = (key: string, now: string | undefined) => marks[key] !== undefined && marks[key] === (now ?? "");
+  const onFill = (f: Fill, how: "voice" | "text") => {
+    const cur = useStudio.getState().doc; if (!cur) return;
+    const { brief, marks: m } = mergeFill(cur.brief, f, PLACEHOLDER);
+    if (!Object.keys(m).length) { toast(en ? "Everything it heard is already on the chit." : "Jo suna woh pehle se parchi pe hai."); return; }
+    commit(how === "voice" ? "Awaaz se bhara" : "Message se bhara", (d) => rebrief(d, brief));
+    setMarks(m); setTouched({});
+    const n = Object.keys(m).length;
+    toast(en ? `${n} lines filled. Check the yellow-lined ones once.` : `${n} khaane bhar gaye. Peeli line wale ek baar dekh lo.`, { label: en ? "Undo" : "Wapas", run: () => useStudio.getState().undo() });
+  };
 
   const setBrief = (label: string, fn: (b: Brief) => Brief, key: string) => commit(label, (d) => rebrief(d, fn(d.brief)), { coalesce: key });
   const setDoc = (label: string, fn: (d: Doc) => Doc) => commit(label, fn);
@@ -176,6 +193,7 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
               </button>
               <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="sr-only" tabIndex={-1} onChange={(e) => onLogo(e.target.files?.[0])} aria-label="Logo file" />
             </div>
+            {ai && !isRegional(b.lang) && <BolKe onFill={onFill} />}
             {fresh && (
               <div className="mt-3 flex items-center gap-3 flex-wrap bg-chai border-2 border-dashed border-kohl px-3 py-2">
                 <span className="text-[15px] flex-1 min-w-[160px]">{en ? "Not sure what to write? Start from an example and change it." : "Samajh nahi aa raha kya likhein? Ek misaal se shuru karo, phir badal lo."}</span>
@@ -184,10 +202,10 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
             )}
 
             <p className={sectionHead}><span className="font-poster text-mirchi">{done}/4</span>{en ? "Must-haves" : "Zaroori"}</p>
-            <Line label={en ? "Shop name" : "Dukaan ka naam"} err={errors.name} id="name" hl={b.name === PLACEHOLDER} ok={need[0].ok}>
+            <Line label={en ? "Shop name" : "Dukaan ka naam"} err={errors.name} id="name" hl={b.name === PLACEHOLDER} ok={need[0].ok} filled={filled("name", b.name)}>
               <input className={inputCls} value={b.name} maxLength={40} placeholder="Sharma Mithai Bhandar" onBlur={touch("name")} onChange={(e) => setBrief("Naam badla", (x) => ({ ...x, name: e.target.value }), "name")} onFocus={(e) => { if (b.name === PLACEHOLDER) e.currentTarget.select(); }} />
             </Line>
-            <Line label={en ? "In one line: what is the news?" : "Ek line mein: khabar kya hai?"} err={errors.oneLiner} id="oneLiner" ok={need[1].ok}>
+            <Line label={en ? "In one line: what is the news?" : "Ek line mein: khabar kya hai?"} err={errors.oneLiner} id="oneLiner" ok={need[1].ok} filled={filled("oneLiner", b.oneLiner)}>
               <input className={inputCls} value={b.oneLiner} maxLength={90} placeholder="Diwali offer, 20% off, Sunday tak" onBlur={touch("oneLiner")} onChange={(e) => setBrief("Ek line badli", (x) => ({ ...x, oneLiner: e.target.value }), "oneLiner")} />
             </Line>
             <div data-field="points" className="pt-2">
@@ -199,7 +217,7 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
             <Reorder.Group as="div" axis="y" values={pts} onReorder={(next) => setBrief(en ? "Points reordered" : "Baaton ka kram badla", (x) => ({ ...x, points: next.map((n) => x.points.find((q) => q.id === n.id) || n) }), "reorder")}>
             {pts.map((p, i) => (
               <PointRow key={p.id} p={p}>{(grip) => (
-              <Line label={`${en ? "Point" : "Baat"} ${i + 1}${i >= 3 ? (en ? " (optional)" : " (chaho toh)") : ""}`} err={errors["points." + p.id]} id={"points." + p.id}>
+              <Line label={`${en ? "Point" : "Baat"} ${i + 1}${i >= 3 ? (en ? " (optional)" : " (chaho toh)") : ""}`} err={errors["points." + p.id]} id={"points." + p.id} filled={filled("points." + p.id, p.text)}>
                 <div className="flex items-center gap-1">
                   <button type="button" className="chip touch-none cursor-grab shrink-0 grid place-items-center !px-0 w-[44px]" onPointerDown={grip}
                     onKeyDown={(e) => {
@@ -217,7 +235,7 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
             ))}
             </Reorder.Group>
             {pts.length < 6 && <button type="button" className="chip my-2" onClick={() => setBrief("Point joda", (x) => ({ ...x, points: [...x.points, { id: "p" + nanoid(5), text: "" }] }), "add")}>+ {en ? "Point (up to 6)" : "Baat (6 tak)"}</button>}
-            <Line label={en ? "Call to action, said on the last board" : "Bulawa: aakhri board pe kya likhein"} err={errors.cta} id="cta" ok={need[3].ok}>
+            <Line label={en ? "Call to action, said on the last board" : "Bulawa: aakhri board pe kya likhein"} err={errors.cta} id="cta" ok={need[3].ok} filled={filled("cta", b.cta.text)}>
               <input className={inputCls} value={b.cta.text} maxLength={40} placeholder="Aaj hi aaiye" onBlur={touch("cta")} onChange={(e) => setBrief("Bulawa badla", (x) => ({ ...x, cta: { ...x.cta, text: e.target.value } }), "cta")} />
             </Line>
           </div>
@@ -227,7 +245,7 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
               <p className="m-0 text-[15px] font-bold text-[#4a3f2e]">{en ? "Numbers (0 to 4)" : "Number (0 se 4)"}</p>
               <p className="m-0 text-[13px] text-[#5d5240]">{en ? "Only real numbers. They roll like a taxi meter. Tick sample if it is not real yet." : "Sirf asli number, meter ki tarah ghoomenge. Pakka nahi toh sample pe tick karo."}</p>
               {b.numbers.map((n, i) => (
-                <div key={n.id} data-field={"numbers." + n.id} className="flex flex-wrap items-center gap-1 py-1 border-b border-kohl/10">
+                <div key={n.id} data-field={"numbers." + n.id} className={`flex flex-wrap items-center gap-1 py-1 ${filled("numbers." + n.id, fieldValue.number(n)) ? "border-b-[3px] border-haldi" : "border-b border-kohl/10"}`}>
                   <select className="chip" value={n.prefix} aria-label={en ? "Before the number" : "Aage"} onChange={(e) => setBrief("Number badla", (x) => ({ ...x, numbers: x.numbers.map((q) => (q.id === n.id ? { ...q, prefix: e.target.value as NumberItem["prefix"] } : q)) }), "np" + n.id)}>{PREFIX.map((p) => <option key={p} value={p}>{p || (en ? "before" : "aage")}</option>)}</select>
                   <input type="number" inputMode="decimal" className={inputCls + " !w-24"} value={n.value} aria-label={`Number ${i + 1}`} onChange={(e) => setBrief("Number badla", (x) => ({ ...x, numbers: x.numbers.map((q) => (q.id === n.id ? { ...q, value: Number(e.target.value) || 0 } : q)) }), "nv" + n.id)} />
                   <select className="chip" value={n.suffix} aria-label={en ? "After the number" : "Peeche"} onChange={(e) => setBrief("Number badla", (x) => ({ ...x, numbers: x.numbers.map((q) => (q.id === n.id ? { ...q, suffix: e.target.value as NumberItem["suffix"] } : q)) }), "ns" + n.id)}>{SUFFIX.map((p) => <option key={p} value={p}>{p.trim() || (en ? "after" : "peeche")}</option>)}</select>
@@ -254,7 +272,7 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
               </div>
               <input ref={photoRef} type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" tabIndex={-1} onChange={(e) => onPhoto(e.target.files?.[0])} aria-label={en ? "Photo file" : "Photo file"} />
             </div>
-            <Line label={en ? "Offer: old price, new price, until when" : "Offer: purana daam, naya daam, kab tak"} id="offer" hint={en ? "Both prices give a price-cut scene. A date gives a countdown." : "Dono daam bharo toh daam-kata scene banega. Tareekh bharo toh ulti ginti."}>
+            <Line label={en ? "Offer: old price, new price, until when" : "Offer: purana daam, naya daam, kab tak"} id="offer" filled={filled("offer", fieldValue.offer(b.offer))} hint={en ? "Both prices give a price-cut scene. A date gives a countdown." : "Dono daam bharo toh daam-kata scene banega. Tareekh bharo toh ulti ginti."}>
               <div className="flex flex-wrap gap-2">
                 <input type="number" className={inputCls + " !w-28"} placeholder="₹240" aria-label={en ? "Old price" : "Purana daam"} value={b.offer?.oldPrice ?? ""} onChange={(e) => setBrief("Purana daam", (x) => ({ ...x, offer: { ...x.offer, oldPrice: e.target.value === "" ? undefined : Number(e.target.value) } }), "op")} />
                 <input type="number" className={inputCls + " !w-28"} placeholder="₹199" aria-label={en ? "New price" : "Naya daam"} value={b.offer?.newPrice ?? ""} onChange={(e) => setBrief("Naya daam", (x) => ({ ...x, offer: { ...x.offer, newPrice: e.target.value === "" ? undefined : Number(e.target.value) } }), "np")} />
@@ -274,15 +292,21 @@ export function Parchi({ onMade }: { onMade: (rects: Record<string, DOMRect>) =>
                 <button type="button" className="chip" onClick={fromLogo}>{en ? "Take from logo" : "Logo se lo"}</button>
               </div>
             </Line>
-            <Line label="Phone" err={errors.phone} id="phone" hint={en ? "Shown on the last board, with a WhatsApp QR." : "Aakhri board pe dikhega, WhatsApp QR ke saath."}>
+            <Line label="Phone" err={errors.phone} id="phone" filled={filled("phone", b.cta.phone)} hint={en ? "Shown on the last board, with a WhatsApp QR." : "Aakhri board pe dikhega, WhatsApp QR ke saath."}>
               <input className={inputCls} type="tel" inputMode="tel" value={b.cta.phone || ""} placeholder="+91 98xxx xxxxx" onBlur={touch("phone")} onChange={(e) => setBrief("Phone badla", (x) => ({ ...x, cta: { ...x.cta, phone: e.target.value } }), "ph")} />
             </Line>
-            <Line label={en ? "Address" : "Pata"} id="address">
+            <Line label={en ? "Address" : "Pata"} id="address" filled={filled("address", b.cta.address)}>
               <input className={inputCls} value={b.cta.address || ""} maxLength={120} placeholder="Gali no. 4, Station Road" onChange={(e) => setBrief("Pata badla", (x) => ({ ...x, cta: { ...x.cta, address: e.target.value } }), "ad")} />
             </Line>
-            <Line label={en ? "Link (makes a QR code)" : "Link (QR banega)"} err={errors.url} id="url">
+            <Line label={en ? "Link (makes a QR code)" : "Link (QR banega)"} err={errors.url} id="url" filled={filled("url", b.cta.url)}>
               <input className={inputCls} type="url" value={b.cta.url || ""} maxLength={120} placeholder="https://" onBlur={touch("url")} onChange={(e) => setBrief("Link badla", (x) => ({ ...x, cta: { ...x.cta, url: e.target.value } }), "url")} />
             </Line>
+            {isRegional(b.lang) && (
+              <Line label={en ? "Shop name in English letters" : "Dukaan ka naam angrezi akshar mein"} id="nameLatin"
+                hint={en ? `Link previews on WhatsApp cannot draw ${REGIONAL[b.lang].en} letters well, so they show this name.` : `WhatsApp ke link preview mein ${REGIONAL[b.lang].en} akshar theek nahi bante, isliye wahan ye naam dikhega.`}>
+                <input className={inputCls} value={b.nameLatin || ""} maxLength={40} placeholder="Sharma Mithai Bhandar" lang="en" onChange={(e) => setBrief(en ? "Latin name" : "Angrezi naam", (x) => ({ ...x, nameLatin: e.target.value || undefined }), "nameLatin")} />
+              </Line>
+            )}
             <div className="py-2">
               <p className="m-0 text-[15px] font-bold text-[#4a3f2e]">{en ? "Shape" : "Naap"}</p>
               <div className="flex gap-3 items-end">

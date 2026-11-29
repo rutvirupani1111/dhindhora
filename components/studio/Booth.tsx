@@ -8,7 +8,7 @@ import { blockSpecs, dims, textFor } from "@/packages/renderer/layout";
 import { STYLES } from "@/packages/renderer/styles";
 import { translit } from "@/packages/renderer/translit";
 import { markEdited, patchScene } from "@/lib/client/edit";
-import { loadStyleFonts } from "@/lib/client/fonts";
+import { loadDocFonts, loadStyleFonts } from "@/lib/client/fonts";
 import { useStudio } from "@/lib/client/store";
 import { assetsFor } from "../DocCanvas";
 import { useShell } from "../Shell";
@@ -64,7 +64,7 @@ export function Booth({ onOpenPress, onOpenBahi }: { onOpenPress: () => void; on
   const [W, H] = dims(doc.aspect);
 
   useEffect(() => { tRef.current = Math.min(tRef.current, Math.max(0, total - 1)); }, [total]);
-  useEffect(() => { loadStyleFonts(doc.style).then(() => draw()); }, [doc.style]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadDocFonts(doc).then(() => draw()); }, [doc.style, doc.brief.lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const draw = useCallback(() => {
     const c = canvasRef.current; if (!c) return;
@@ -674,7 +674,7 @@ function LibTile({ doc, type, onPick }: { doc: Doc; type: SceneType; onPick: () 
     const d: Doc = { ...doc, brief, aspect: "1:1", scenes: [sample] };
     let raf = 0, t0 = 0;
     const loop = (now: number) => { if (!t0) t0 = now; frameAt(c.getContext("2d")!, d, (now - t0) % 2400, { width: 192, height: 192, detail: 0, assets: assetsFor(d) }); raf = requestAnimationFrame(loop); };
-    loadStyleFonts(doc.style).then(() => { raf = requestAnimationFrame(loop); });
+    loadDocFonts(d).then(() => { raf = requestAnimationFrame(loop); });
     return () => cancelAnimationFrame(raf);
   }, [doc, type]);
   return (

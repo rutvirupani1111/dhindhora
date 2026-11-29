@@ -32,9 +32,11 @@ export async function GET(req: Request) {
   const buckets = await batched("delete from rate_buckets where key in (select key from rate_buckets where updated_at < now() - interval '1 day' limit 1000) returning key");
   const sessions = await batched("delete from sessions where token_hash in (select token_hash from sessions where expires_at < now() limit 1000) returning token_hash");
   const remixes = await batched("delete from remix_log where (source_id, ip_key) in (select source_id, ip_key from remix_log where created_at < now() - interval '90 days' limit 1000) returning source_id");
+  // the voice and translate counters only matter for today
+  const aiDays = await batched("delete from ai_usage where (key, day) in (select key, day from ai_usage where day < current_date - 2 limit 1000) returning key");
   // the free Neon plan holds 0.5 GB: say so in the cron log well before it fills
   const [{ bytes }] = await db.query<{ bytes: string }>("select pg_database_size(current_database())::text as bytes");
   const mb = Math.round(Number(bytes) / 1048576);
   if (mb > 350) console.warn(`dhindhora: database is ${mb} MB of the 512 MB free plan`);
-  return Response.json({ projects, logos, guests, buckets, sessions, remixes, db_mb: mb });
+  return Response.json({ projects, logos, guests, buckets, sessions, remixes, ai_days: aiDays, db_mb: mb });
 }

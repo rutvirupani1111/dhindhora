@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { Doc } from "@/packages/renderer/core";
-import { STYLE_ORDER, migrate } from "@/packages/renderer/core";
+import { REGIONAL, STYLE_ORDER, isRegional, migrate } from "@/packages/renderer/core";
 import { STYLES } from "@/packages/renderer/styles";
 import { coverTime } from "@/packages/renderer/frame";
 import { loadStyleFonts } from "@/lib/client/fonts";
@@ -28,7 +28,7 @@ const PLACES: { at: At; verb: string; en: string; place: string; placeEn: string
   { at: "press", verb: "Bhejo", en: "Send", place: "chhapakhana", placeEn: "press" },
 ];
 
-export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
+export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: At; ai?: boolean }) {
   const router = useRouter();
   const sp = useSearchParams();
   const { setDrum, lang, toast, clearToast } = useShell();
@@ -73,7 +73,8 @@ export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
         // a save that reached the server just before a reload leaves the phone copy marked dirty with the old version:
         // when the server already holds the same doc, take its version instead of sending it again
         const same = !!local && eq(local.doc, j.doc);
-        if (!local || same || (!local.dirty && j.version >= local.version)) await useStudio.getState().load(id, migrate(same ? local!.doc : j.doc), j.version, j.doc, meta);
+        // a language copy arrives from the server without a layout: it is laid out here in its script and saved once
+        if (!local || same || (!local.dirty && j.version >= local.version)) await useStudio.getState().load(id, migrate(same ? local!.doc : j.doc), j.version, j.doc, meta, { saveLayout: sp.get("bhasha") === "1" });
         else { useStudio.getState().setMeta(meta); if (local.dirty) { useStudio.setState({ sync: "local" }); useStudio.getState().flush(); } }
       } else if (!local) {
         await useStudio.getState().load(id, blankDoc(), 0, null);
@@ -170,7 +171,7 @@ export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
       <header className="studio-head sticky top-0 z-30 bg-kohl border-b-4 border-haldi">
         <div className="flex items-center gap-2 px-3 py-1.5">
           <Link href="/" className="font-display text-[22px] text-chai no-underline min-h-[44px] min-w-[44px] flex items-center" aria-label={en ? "Back to the lane" : "Gali mein wapas"}>ढिं</Link>
-          <h1 className="m-0 font-display text-[clamp(18px,4.6vw,24px)] truncate flex-1 min-w-0" style={{ viewTransitionName: `title-${id}` }}>{doc.brief.name || (en ? "New shop" : "Nayi dukaan")}</h1>
+          <h1 className="m-0 font-display text-[clamp(18px,4.6vw,24px)] truncate flex-1 min-w-0" style={{ viewTransitionName: `title-${id}` }}>{doc.brief.name || (en ? "New shop" : "Nayi dukaan")}{isRegional(doc.brief.lang) && <span className="text-haldi text-[0.8em]" lang={doc.brief.lang}> ({REGIONAL[doc.brief.lang].native})</span>}</h1>
           {/* on a short screen the four steps move up into this row, which gives the work 52 px back */}
           <Steps compact at={at} made={made} en={en} go={setAt} onLocked={() => toast(en ? "First fill the chit and press Make" : "Pehle parchi bharo aur Banao dabao")} />
           <button className={`min-h-[44px] px-2 border-2 border-chai text-[14px] leading-tight font-bold max-w-[42vw] shrink-0 ${sign.c}`} onClick={() => { if (sync === "failed") useStudio.getState().flush(); else setBahi(true); }} aria-label={`${sign.t}. ${en ? "Open the history ledger" : "Bahi kholo"}`}>
@@ -182,10 +183,10 @@ export function Studio({ id, initialAt }: { id: string; initialAt: At }) {
 
       <AnimatePresence mode="wait" initial={false}>
         <motion.main key={at} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={{ type: "spring", stiffness: 420, damping: 34 }}>
-          {at === "parchi" && <Parchi onMade={goBoard} />}
+          {at === "parchi" && <Parchi onMade={goBoard} ai={ai} />}
           {at === "board" && <Board rects={rects} onClearRects={() => setRects(null)} onOpenBooth={() => setAt("booth")} onOpenParchi={() => setAt("parchi")} />}
           {at === "booth" && (made ? <Booth onOpenPress={() => setAt("press")} onOpenBahi={() => setBahi(true)} /> : <NotYet en={en} onOpenParchi={() => setAt("parchi")} />)}
-          {at === "press" && (made ? <Press id={id} onOpenBooth={() => setAt("booth")} /> : <NotYet en={en} onOpenParchi={() => setAt("parchi")} />)}
+          {at === "press" && (made ? <Press id={id} ai={ai} onOpenBooth={() => setAt("booth")} /> : <NotYet en={en} onOpenParchi={() => setAt("parchi")} />)}
         </motion.main>
       </AnimatePresence>
 

@@ -34,6 +34,16 @@ projector, and the export is a green cast-iron hand press whose wheel turns with
   sees "Link review mein hai" in the press and can ask for another look.
 - **Works on patchy 4G:** every edit is kept on the device first (IndexedDB) and synced with optimistic concurrency
   and a three-way merge. A service worker keeps the studio opening offline.
+- **Bol ke bharo:** at the top of the parchi, hold the drum and say the offer in your own Hinglish ("Gupta Kirana,
+  Station Road. Haldiram namkeen 200 ka 150, Sunday tak"), or paste the WhatsApp message you already sent customers.
+  The chit fills itself in a few seconds: name, line, points, prices, the end date worked out from "Sunday tak", the
+  address. Every filled line gets a haldi underline to check once, and the whole fill is one Undo step. Nothing is
+  invented: a phone number, link or price that was not said is dropped by the server. The voice note and the text are
+  never stored; only a count per person per day is (5 a day for a guest, 20 for a member).
+- **Apni bhasha mein:** in the press, one tap makes a copy of the promo in Gujarati, Marathi, Bengali, Tamil, Telugu,
+  Kannada, Malayalam or Punjabi. Only the words are translated; prices, phone, link, address and dates stay exactly as
+  they were, and the original is never changed. Every scene lays out again in that script's own video font (the Baloo 2
+  and Hind siblings), and a phone downloads only the script it needs.
 - **Accounts are optional:** you start as a guest; signing up with email and password moves your shops into the account.
 - **Calm mode** and `prefers-reduced-motion` are honoured everywhere; every control is at least 44 px.
 
@@ -44,6 +54,8 @@ projector, and the export is a green cast-iron hand press whose wheel turns with
 - A vanilla share-page player built to plain ES modules under `public/r/<version>/` at build time
 - Mediabunny for MP4/WebM muxing, WebCodecs for encoding, MediaRecorder as the fallback
 - Neon serverless Postgres for projects, revisions, logos and photos (64 KB WebP each), reports and rate limits
+- The Gemini API free tier (`@google/genai`, server side only) for the voice fill and the language copies; the video
+  itself is still drawn and encoded entirely in the browser
 - zod for every request body, scrypt-hashed passwords, httpOnly session cookies, a strict CSP with nonces
 - Vercel (Hobby) for hosting and the daily clean-up cron
 
@@ -64,6 +76,9 @@ Everything runs on free tiers: Vercel Hobby, Neon Free (0.5 GB) and GitHub. No c
    | `CRON_SECRET` | A long random string; Vercel Cron sends it to `/api/cron/sweep` |
    | `ADMIN_TOKEN` | Optional. A key of 16+ characters that opens the review desk at `/admin/reports` |
    | `ADMIN_EMAILS` | Optional. Comma-separated member emails that open the review desk after signing in |
+   | `GEMINI_API_KEY` | Optional. A free Google AI Studio key (aistudio.google.com, no card). Switches on Bol ke bharo and Apni bhasha mein; both stay hidden without it |
+   | `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | Optional. Default `gemini-3.5-flash-lite`, then `gemini-3.6-flash` |
+   | `AI_DAILY_CAP` | Optional. Voice fills and translations for the whole site per day (default 400), so one day cannot use up the free quota |
 
 4. Create the tables: `node --env-file=.env.local scripts/migrate.mjs` (applies `db/migrations/*.sql` once each).
 5. Optionally seed the three demo shops: `node scripts/build-player.mjs && node --env-file=.env.local scripts/seed-demos.mjs`.
@@ -71,6 +86,10 @@ Everything runs on free tiers: Vercel Hobby, Neon Free (0.5 GB) and GitHub. No c
 The daily cron deletes shops closed more than 30 days ago, logos and photos nothing points at, idle guests and old
 rate-limit rows, and logs a warning when the database passes 350 MB of the free 512 MB.
 
-Fonts are bundled under `public/f/` (SIL Open Font License, see `public/f/OFL.txt`).
+Fonts are bundled under `public/f/` (SIL Open Font License, see `public/f/OFL.txt`). The regional scripts' families
+are listed in their own manifest, `public/f/scripts-1.json`; everything under `/f/` is cached as immutable, so a change
+to a manifest ships under a new file name.
+
+On Gemini's free tier, Google may use what is sent to improve its products. The studio says so under both buttons.
 
 Made by Rutvi Rupani.

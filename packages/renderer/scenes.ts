@@ -2,7 +2,7 @@
 import type { Brief, LayoutLock, NumberItem, Scene, TextBlock } from "./core";
 import { backOut, clamp, easeInOut, easeOut, fnv1a, formatNumber, graphemesSafe, lerp, mulberry32, prog, springOut } from "./core";
 import { LINE_H, dims, safeArea, sceneNumbers, scenePhoto, scenePoints, type Rect } from "./layout";
-import { textOn, type Palette } from "./styles";
+import { FALLBACK, textOn, type Palette } from "./styles";
 
 export type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 /** Images a frame may draw. Photos are keyed by their hash; a missing one draws a parcel in its place. */
@@ -140,7 +140,7 @@ export function drawBlock(R: R, key: string, o: {
     ctx.translate(cx, cy); ctx.scale(o.scale, o.scale); ctx.translate(-cx, -cy);
   }
   ctx.translate(o.dx ?? 0, o.dy ?? 0);
-  ctx.font = `${b.weight} ${b.px}px '${b.family}','Baloo 2',sans-serif`;
+  ctx.font = `${b.weight} ${b.px}px '${b.family}',${FALLBACK},sans-serif`;
   ctx.textBaseline = "alphabetic";
   const em = (o.emphasis || "").trim().toLowerCase();
   const words: { s: string; x: number; y: number }[] = [];
@@ -179,7 +179,7 @@ function sampleTag(R: R, nums: NumberItem[]) {
   if (!nums.some((n) => n.sample)) return;
   const { ctx, S } = R;
   ctx.save();
-  ctx.font = "700 30px 'Baloo 2',sans-serif";
+  ctx.font = `700 30px ${FALLBACK},sans-serif`;
   const w = ctx.measureText("sample").width + 28;
   const x = S.x + S.w - w, y = S.y - 10;
   ctx.fillStyle = "#F6E9D2"; rr(ctx, x, y, w, 44, 6); ctx.fill();
@@ -265,8 +265,8 @@ function meter(R: R) {
     }
     const fill = board ? p.a[i % 3] : taxi ? "#1B1A17" : p.panel;
     let px = Math.min(h * 0.62, (w * 0.88) / Math.max(3, shown.length) * 1.7);
-    ctx.font = `400 ${px}px 'Rozha One','Baloo 2',serif`;
-    while (ctx.measureText(shown).width > w * 0.82 && px > 20) { px -= 4; ctx.font = `400 ${px}px 'Rozha One','Baloo 2',serif`; }
+    ctx.font = `400 ${px}px 'Rozha One',${FALLBACK},serif`;
+    while (ctx.measureText(shown).width > w * 0.82 && px > 20) { px -= 4; ctx.font = `400 ${px}px 'Rozha One',${FALLBACK},serif`; }
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     // odometer roll: the last digit slides on the fractional part
     const frac = (n.value * q) % 1;
@@ -347,7 +347,7 @@ function magazine(R: R) {
     // masthead
     ctx.fillStyle = p.a[0] === col ? "#1B1A17" : p.a[0]; ctx.fillRect(-cw / 2, -ch / 2, cw, ch * 0.16);
     ctx.fillStyle = textOn("#F6E9D2", p.a[0] === col ? "#1B1A17" : p.a[0], 40);
-    ctx.font = "700 40px 'Baloo 2',sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.font = `700 40px ${FALLBACK},sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
     ctx.fillText((brief.name || "").slice(0, 22), -cw / 2 + 24, -ch / 2 + ch * 0.08);
     // number badge
     ctx.fillStyle = "#1B1A17"; ctx.beginPath(); ctx.arc(cw / 2 - 70, ch / 2 - 70, 48, 0, Math.PI * 2); ctx.fill();
@@ -382,7 +382,7 @@ function phone(R: R) {
   ctx.translate(0, -scroll);
   // header
   ctx.fillStyle = p.a[0]; ctx.fillRect(sx, sy + 44, sw, 90);
-  ctx.fillStyle = textOn("#F6E9D2", p.a[0], 34); ctx.font = "700 34px 'Baloo 2',sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  ctx.fillStyle = textOn("#F6E9D2", p.a[0], 34); ctx.font = `700 34px ${FALLBACK},sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
   ctx.fillText((brief.name || "").slice(0, 16), sx + 22, sy + 89);
   const pts = brief.points.slice(0, 5);
   pts.forEach((pt, i) => {
@@ -391,7 +391,7 @@ function phone(R: R) {
     ctx.globalAlpha = q;
     ctx.fillStyle = i % 2 ? "#EADBC0" : "#F1E3C9"; rr(ctx, sx + 16, y, sw - 32, 80, 12); ctx.fill();
     ctx.fillStyle = p.a[(i + 1) % 3]; ctx.beginPath(); ctx.arc(sx + 52, y + 40, 18, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#1B1A17"; ctx.font = "500 26px 'Baloo 2',sans-serif";
+    ctx.fillStyle = "#1B1A17"; ctx.font = `500 26px ${FALLBACK},sans-serif`;
     let s = pt.text; while (ctx.measureText(s).width > sw - 120 && s.length > 3) s = s.slice(0, -2);
     ctx.fillText(s === pt.text ? s : s + "…", sx + 84, y + 42);
     ctx.globalAlpha = 1;
@@ -400,7 +400,7 @@ function phone(R: R) {
   const by = sy + sh - 120 + scroll;
   ctx.fillStyle = "#F2B705"; rr(ctx, sx + 24, by, sw - 48, 80, 40); ctx.fill();
   ctx.strokeStyle = "#1B1A17"; ctx.lineWidth = 4; ctx.stroke();
-  ctx.fillStyle = "#1B1A17"; ctx.font = "700 32px 'Baloo 2',sans-serif"; ctx.textAlign = "center";
+  ctx.fillStyle = "#1B1A17"; ctx.font = `700 32px ${FALLBACK},sans-serif`; ctx.textAlign = "center";
   ctx.fillText((brief.cta.text || "").slice(0, 18), 0, by + 42);
   if (scene.variant === 2) {
     const q = prog(t, 1600, 500);
@@ -497,7 +497,7 @@ function seal(R: R) {
     const g = graphemesSafe(brief.name || "D").filter((x) => x.trim());
     const mono = (g[0] || "D") + ((brief.name || "").split(/\s+/)[1] ? graphemesSafe(brief.name.split(/\s+/)[1])[0] : "");
     ctx.fillStyle = textOn("#F6E9D2", wax, 120);
-    ctx.font = `400 ${rad * 0.8}px 'Yatra One','Baloo 2',serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = `400 ${rad * 0.8}px 'Yatra One',${FALLBACK},serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText(mono.toUpperCase(), 0, rad * 0.06);
   }
   ctx.restore();
@@ -514,7 +514,7 @@ function price(R: R) {
   drawBlock(R, "head", { alpha: easeOut(prog(t, 0, 400)) });
   const oy = S.y + S.h * 0.3;
   if (oldS) {
-    ctx.font = `400 ${S.w * 0.2}px 'Rozha One','Baloo 2',serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = `400 ${S.w * 0.2}px 'Rozha One',${FALLBACK},serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillStyle = textOn(p.ink, p.ground, 120); ctx.globalAlpha = easeOut(prog(t, 100, 300));
     ctx.fillText(oldS, W / 2, oy); ctx.globalAlpha = 1;
     const ow = ctx.measureText(oldS).width;
@@ -538,7 +538,7 @@ function price(R: R) {
     ctx.save(); ctx.translate(W / 2, ty - th / 2); ctx.rotate(swing); ctx.scale(s * flip, s);
     hardShadowRect(R, -tw / 2, 0, tw, th, "#F2B705", 18);
     ctx.fillStyle = "#1B1A17"; ctx.beginPath(); ctx.arc(-tw / 2 + 40, 40, 12, 0, Math.PI * 2); ctx.fill();
-    ctx.font = `400 ${th * 0.62}px 'Rozha One','Baloo 2',serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = `400 ${th * 0.62}px 'Rozha One',${FALLBACK},serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText(newS, 0, th * 0.55);
     ctx.restore();
     drawBlock(R, "tag", { alpha: easeOut(prog(t, 1300, 300)), dy: S.h * 0.0 });
@@ -548,7 +548,7 @@ function price(R: R) {
       ctx.save(); ctx.translate(S.x + S.w * 0.82, S.y + S.h * 0.86); ctx.rotate(-0.2); ctx.scale(bq, bq);
       ctx.fillStyle = "#1B1A17"; ctx.beginPath(); ctx.arc(8, 8, S.w * 0.13, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = p.a[0]; ctx.beginPath(); ctx.arc(0, 0, S.w * 0.13, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = textOn("#F6E9D2", p.a[0], 48); ctx.font = `700 ${S.w * 0.05}px 'Baloo 2',sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = textOn("#F6E9D2", p.a[0], 48); ctx.font = `700 ${S.w * 0.05}px ${FALLBACK},sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(pct, 0, 4);
       ctx.restore();
     }
@@ -574,7 +574,7 @@ function countdown(R: R) {
       if (scene.variant === 1) { ctx.fillStyle = p.a[0]; ctx.fillRect(x, cy - ch / 2, cw, ch * 0.2); }
     }
     const fill = scene.variant === 2 ? p.a[1] : "#1B1A17";
-    ctx.font = `400 ${ch * 0.7}px 'Rozha One','Baloo 2',serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = `400 ${ch * 0.7}px 'Rozha One',${FALLBACK},serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillStyle = textOn("#F6E9D2", fill, 100);
     ctx.save(); ctx.translate(x + cw / 2, cy); ctx.scale(1, scene.variant === 0 ? Math.max(0.05, easeOut(q)) : 1); ctx.globalAlpha = scene.variant === 0 ? 1 : easeOut(q);
     ctx.fillText(d, 0, ch * 0.05); ctx.restore();
@@ -694,11 +694,11 @@ function photo(R: R) {
       ctx.fillStyle = "#F2B705"; star(0);
       ctx.fillStyle = textOn("#1B1A17", "#F2B705", 48); ctx.textAlign = "center"; ctx.textBaseline = "middle";
       const newS = "₹" + o.newPrice.toLocaleString("en-IN");
-      ctx.font = `400 ${Math.min(r * 0.62, (r * 1.5) / Math.max(3, newS.length) * 1.6)}px 'Rozha One','Baloo 2',serif`;
+      ctx.font = `400 ${Math.min(r * 0.62, (r * 1.5) / Math.max(3, newS.length) * 1.6)}px 'Rozha One',${FALLBACK},serif`;
       ctx.fillText(newS, 0, o.oldPrice && o.oldPrice > o.newPrice ? r * 0.14 : r * 0.04);
       if (o.oldPrice && o.oldPrice > o.newPrice) {
         const oldS = "₹" + o.oldPrice.toLocaleString("en-IN");
-        ctx.font = `700 ${r * 0.26}px 'Baloo 2',sans-serif`;
+        ctx.font = `700 ${r * 0.26}px ${FALLBACK},sans-serif`;
         ctx.fillText(oldS, 0, -r * 0.4);
         const ow = ctx.measureText(oldS).width;
         ctx.strokeStyle = "#D7261E"; ctx.lineWidth = r * 0.06; ctx.beginPath(); ctx.moveTo(-ow * 0.6, -r * 0.34); ctx.lineTo(ow * 0.6, -r * 0.48); ctx.stroke();

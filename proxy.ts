@@ -23,7 +23,8 @@ export function proxy(request: NextRequest) {
   const res = NextResponse.next({ request: { headers } });
   res.headers.set("Content-Security-Policy", csp);
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  // the parchi's Bolo button records a voice note on this site only
+  res.headers.set("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
   res.headers.set("X-Content-Type-Options", "nosniff");
   return res;
 }

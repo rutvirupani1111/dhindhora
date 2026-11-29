@@ -1,16 +1,20 @@
 // Vanilla share-page player. No React. Plays the video live from the inlined JSON doc.
 import { frameAt, totalMs, coverTime } from "../renderer/frame";
 import { migrate, type Doc } from "../renderer/core";
-import { fontFiles } from "../renderer/styles";
+import { SCRIPT_MANIFEST, docScripts, fontFiles } from "../renderer/styles";
 import { dims } from "../renderer/layout";
 
 const $ = (id: string) => document.getElementById(id)!;
 
 async function loadFonts(doc: Doc) {
-  const manifest = await fetch("/f/fonts.json").then((r) => r.json()).catch(() => ({}));
+  // a promo in Gujarati, Tamil and the rest also needs that script's families, which live in their own manifest
+  const scripts = docScripts(doc);
+  const get = (u: string) => fetch(u).then((r) => r.json()).catch(() => ({}));
+  const [base, extra] = await Promise.all([get("/f/fonts.json"), scripts.length ? get(SCRIPT_MANIFEST) : Promise.resolve({})]);
+  const manifest = { ...base, ...extra };
   const styles = new Set([doc.style, ...doc.scenes.map((s) => s.style).filter(Boolean)]);
   const fams = new Set<string>();
-  styles.forEach((s) => fontFiles(s as Doc["style"]).forEach((f) => fams.add(f)));
+  styles.forEach((s) => fontFiles(s as Doc["style"], scripts).forEach((f) => fams.add(f)));
   const loads: Promise<unknown>[] = [];
   fams.forEach((fam) => {
     for (const f of manifest[fam] || []) {

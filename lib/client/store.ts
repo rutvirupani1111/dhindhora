@@ -2,8 +2,9 @@
 import { create } from "zustand";
 import type { Doc } from "@/packages/renderer/core";
 import { relayout, setQrEncoder } from "@/packages/renderer/layout";
+import { docScripts } from "@/packages/renderer/styles";
 import qrcode from "qrcode-generator";
-import { loadStyleFonts } from "./fonts";
+import { loadDocFonts, loadScriptFonts, scriptFontsReady } from "./fonts";
 import { idb, type HistEntry } from "./idb";
 import { newProjectId } from "./newdoc";
 
@@ -66,7 +67,7 @@ type S = {
   past: HistEntry[]; future: HistEntry[];
   sync: SyncState; serverVersion: number; publishedVersion: number | null; visibility: string; status: string;
   conflict: { mine: Doc; theirs: Doc; version: number } | null;
-  load: (id: string, doc: Doc, version: number, base: Doc | null, meta?: { visibility?: string; status?: string; publishedVersion?: number | null }) => Promise<void>;
+  load: (id: string, doc: Doc, version: number, base: Doc | null, meta?: { visibility?: string; status?: string; publishedVersion?: number | null }, opts?: { saveLayout?: boolean }) => Promise<void>;
   commit: (label: string, fn: (d: Doc) => Doc, opts?: { coalesce?: string }) => void;
   undo: () => void; redo: () => void; jump: (pastIndex: number) => void;
   setMeta: (m: Partial<Pick<S, "visibility" | "status" | "publishedVersion">>) => void;
@@ -82,6 +83,8 @@ let retryN = 0;
 // when the doc moved on while it was out; anyone who must see the latest save (publish, render) waits for it.
 let inflight: Promise<void> | null = null;
 let lastCoalesce: { key: string; at: number } | null = null;
+// scripts whose fonts are on their way, so a burst of typing waits for one relayout, not one per key
+const refitting = new Set<string>();
 const BACKOFF = [2000, 5000, 15000, 60000];
 
 export const useStudio = create<S>((set, get) => {
@@ -92,17 +95,36 @@ export const useStudio = create<S>((set, get) => {
     histTimer = window.setTimeout(() => { const t = get(); if (t.id) idb.putHist({ id: t.id, past: t.past, future: t.future }); }, 500);
   };
   const schedule = (ms = 700) => { window.clearTimeout(syncTimer); syncTimer = window.setTimeout(() => get().flush(), ms); };
+  // a word typed in a script whose fonts are not in yet was measured with a stand-in font: when they arrive,
+  // every scene lays out again with the real ones, so the lock and the video agree
+  const refit = (d: Doc) => {
+    const missing = docScripts(d).filter((sc) => !scriptFontsReady(sc) && !refitting.has(sc));
+    if (!missing.length) return;
+    missing.forEach((sc) => refitting.add(sc));
+    loadScriptFonts(missing).then(() => {
+      missing.forEach((sc) => refitting.delete(sc));
+      const s = get(); if (!s.doc) return;
+      const doc = relayout({ ...s.doc, scenes: s.doc.scenes.map((x) => ({ ...x, lock: undefined })) }, undefined, Date.now());
+      set({ doc, sync: s.sync === "sent" || s.sync === "idle" ? "local" : s.sync });
+      persist(); schedule();
+    });
+  };
   if (typeof window !== "undefined") window.addEventListener("online", () => { retryN = 0; schedule(50); });
 
   return {
     id: null, doc: null, version: 0, base: null, past: [], future: [], sync: "idle", serverVersion: 0, publishedVersion: null, visibility: "private", status: "draft", conflict: null,
-    async load(id, doc, version, base, meta) {
+    async load(id, doc, version, base, meta, opts) {
       // the layout lock measures text with the video fonts, so they must be in before relayout runs;
       // a slow or offline font gives up after 2.5 s rather than holding the studio closed
-      const styles = Array.from(new Set([doc.style, ...doc.scenes.map((x) => x.style).filter((x): x is Doc["style"] => !!x)]));
-      const fonts = Promise.race([Promise.all(styles.map(loadStyleFonts)), new Promise((ok) => setTimeout(ok, 2500))]);
+      const fonts = Promise.race([loadDocFonts(doc), new Promise((ok) => setTimeout(ok, 2500))]);
       const [h] = await Promise.all([idb.getHist(id), fonts]);
-      set({ id, doc: relayout(doc, undefined, Date.now()), version, base: base || doc, past: h?.past || [], future: h?.future || [], sync: "idle", serverVersion: version, conflict: null, visibility: meta?.visibility || "private", status: meta?.status || "draft", publishedVersion: meta?.publishedVersion ?? null });
+      const laid = relayout(doc, undefined, Date.now());
+      // a copy the server made (a translation) has no layout yet: lay it out here once and save it, so its link
+      // plays the exact lines the studio shows
+      const save = !!opts?.saveLayout && laid !== doc && version > 0;
+      set({ id, doc: laid, version, base: base || doc, past: h?.past || [], future: h?.future || [], sync: save ? "local" : "idle", serverVersion: version, conflict: null, visibility: meta?.visibility || "private", status: meta?.status || "draft", publishedVersion: meta?.publishedVersion ?? null });
+      if (save) { persist(); schedule(300); }
+      refit(laid);
     },
     commit(label, fn, opts) {
       const s = get(); if (!s.doc) return;
@@ -116,6 +138,7 @@ export const useStudio = create<S>((set, get) => {
       else past = [...past, { label, doc: s.doc }].slice(-HIST_CAP);
       set({ doc: next, past, future: [], sync: "local" });
       persist(); schedule();
+      refit(next);
     },
     undo() {
       const s = get(); if (!s.doc || !s.past.length) return;

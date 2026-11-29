@@ -8,8 +8,11 @@ const block = z.object({
   lines: z.array(z.string().max(200)).max(12), px: z.number(), family: z.string().max(40), weight: z.number(),
   box: z.tuple([z.number(), z.number(), z.number(), z.number()]), align: z.enum(["left", "center"]),
 });
+export const LANGS = ["en", "hi", "hinglish", "mr", "gu", "bn", "ta", "te", "kn", "ml", "pa"] as const;
+export const PHONE_RE = /^\+?[0-9 ]{8,15}$/;
+export const URL_RE = /^https?:\/\//;
 export const BriefSchema = z.object({
-  lang: z.enum(["en", "hi", "hinglish"]),
+  lang: z.enum(LANGS),
   name: z.string().max(40),
   oneLiner: z.string().max(90),
   points: z.array(z.object({ id: z.string().max(12), text: z.string().max(60) })).max(6),
@@ -23,14 +26,17 @@ export const BriefSchema = z.object({
   photos: z.array(z.object({ hash: z.string().regex(/^[0-9a-f]{64}$/), w: z.number().int().min(1).max(1280), h: z.number().int().min(1).max(1280) })).max(3).optional(),
   cta: z.object({
     text: z.string().max(40),
-    phone: z.string().regex(/^\+?[0-9 ]{8,15}$/).optional().or(z.literal("")),
+    phone: z.string().regex(PHONE_RE).optional().or(z.literal("")),
     address: z.string().max(120).optional(),
-    url: z.string().max(120).regex(/^https?:\/\//).optional().or(z.literal("")),
+    url: z.string().max(120).regex(URL_RE).optional().or(z.literal("")),
   }),
   offer: z.object({
     oldPrice: z.number().min(0).max(1e8).optional(), newPrice: z.number().min(0).max(1e8).optional(),
     endsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
   }).optional(),
+  // a translated copy's own words for the price tag and the countdown, and its name in Latin letters for link previews
+  labels: z.object({ priceTag: z.string().max(24), countdown: z.string().max(40), daysLeft: z.string().max(24) }).partial().optional(),
+  nameLatin: z.string().max(40).optional(),
 });
 /** Text slots are short names like head, sub, p0, lab2, cap, em. A record with any key would take junk without limit. */
 const slot = z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,11}$/);

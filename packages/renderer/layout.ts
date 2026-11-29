@@ -1,6 +1,6 @@
 import type { Aspect, Brief, Doc, LayoutLock, Scene, StyleId, TextBlock } from "./core";
-import { RENDERER_VERSION, canonicalJSON, fnv1a, hasDeva } from "./core";
-import { STYLES } from "./styles";
+import { DEFAULT_LABELS, RENDERER_VERSION, canonicalJSON, fnv1a, hasDeva, hasIndic, regionalScript } from "./core";
+import { FALLBACK, STYLES, scriptFont } from "./styles";
 
 export function dims(a: Aspect): [number, number] {
   return a === "9:16" ? [1080, 1920] : a === "1:1" ? [1080, 1080] : [1920, 1080];
@@ -55,8 +55,8 @@ export function textFor(scene: Scene, b: Brief, key: string): string {
     case "phone":
       return key === "title" ? b.name : key === "line" ? b.oneLiner : key === "cta" ? b.cta.text : "";
     case "seal": return key === "name" ? b.name : key === "sub" ? b.oneLiner : "";
-    case "price": return key === "tag" ? "Ab sirf" : key === "head" ? b.name : "";
-    case "countdown": return key === "head" ? "Offer khatam hone mein" : key === "label" ? "din baaki" : "";
+    case "price": return key === "tag" ? b.labels?.priceTag || DEFAULT_LABELS.priceTag : key === "head" ? b.name : "";
+    case "countdown": return key === "head" ? b.labels?.countdown || DEFAULT_LABELS.countdown : key === "label" ? b.labels?.daysLeft || DEFAULT_LABELS.daysLeft : "";
     case "end":
       return key === "cta" ? b.cta.text : key === "name" ? b.name : key === "phone" ? b.cta.phone || "" : key === "address" ? b.cta.address || "" : "";
     case "photo": {
@@ -151,10 +151,15 @@ export const defaultMeasure: Measure = (font, text) => {
 };
 
 export function fontString(px: number, family: string, weight: number) {
-  return `${weight} ${Math.round(px)}px '${family}','Baloo 2',sans-serif`;
+  return `${weight} ${Math.round(px)}px '${family}',${FALLBACK},sans-serif`;
 }
 export function blockFont(styleId: StyleId, kind: "display" | "body", text: string) {
   const f = STYLES[styleId].fonts;
+  // a line in Gujarati, Tamil and the rest takes that script's sibling of the style's family; digits and Latin
+  // letters in it fall through to Baloo 2, which every style already has
+  const sc = regionalScript(text);
+  const own = sc && scriptFont(styleId, kind, sc);
+  if (own) return own;
   if (kind === "display") return hasDeva(text) ? { family: f.deva, weight: f.devaWeight } : { family: f.display, weight: f.displayWeight };
   return { family: f.body, weight: 700 };
 }
@@ -225,7 +230,8 @@ export function fitBlock(text: string, spec: BlockSpec, styleId: StyleId, measur
   for (; px >= min; px -= 2) {
     const font = fontString(px, family, weight);
     lines = wrap(text, font, w, measure);
-    const pad = hasDeva(text) ? 1.08 : 1;
+    // Devanagari's matras and the southern scripts' tall stacks need more room between lines than Latin
+    const pad = hasDeva(text) ? 1.08 : hasIndic(text) ? 1.12 : 1;
     if (lines.length * px * LINE_H * pad <= h && lines.every((l) => measure(font, l).w <= w)) break;
   }
   if (px < min) { px = min; lines = wrap(text, fontString(px, family, weight), w, measure); }

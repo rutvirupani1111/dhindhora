@@ -7,7 +7,8 @@ export default async function StudioPage({ params, searchParams }: { params: Pro
   const a: At = at === "board" || at === "booth" || at === "press" ? at : "parchi";
   return (
     <Suspense fallback={<div className="min-h-svh tent" />}>
-      <Studio id={id} initialAt={a} />
+      {/* the voice fill and the language copies show only once the Gemini key is set */}
+      <Studio id={id} initialAt={a} ai={!!process.env.GEMINI_API_KEY} />
     </Suspense>
   );
 }

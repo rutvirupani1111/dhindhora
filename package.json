@@ -15,9 +15,14 @@
     "seed": "node scripts/seed-demos.mjs"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["sharp", "@tailwindcss/oxide", "unrs-resolver"]
+    "onlyBuiltDependencies": [
+      "sharp",
+      "@tailwindcss/oxide",
+      "unrs-resolver"
+    ]
   },
   "dependencies": {
+    "@google/genai": "3.3.0",
     "@neondatabase/serverless": "1.2.0",
     "mediabunny": "1.65.2",
     "motion": "14.13.0",

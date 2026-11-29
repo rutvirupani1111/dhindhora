@@ -1,6 +1,6 @@
 // The director: a pure, deterministic function from a brief and a take number to a storyboard. No AI.
 import type { Brief, Doc, Scene, SceneType } from "./core";
-import { canonicalJSON, fnv1a, hasDeva, mulberry32, photoKey } from "./core";
+import { canonicalJSON, fnv1a, hasIndic, mulberry32, photoKey } from "./core";
 
 const OFFER_RE = /\d+\s*%|₹\s*\d+|rs\.?\s*\d+|\boff\b|sale|offer|छूट|ऑफ़र/i;
 const ONLINE_RE = /\b(app|website|online|order)\b|ऐप|वेबसाइट|ऑनलाइन/i;
@@ -8,7 +8,7 @@ const ONLINE_RE = /\b(app|website|online|order)\b|ऐप|वेबसाइट|�
 type Beat = { type: SceneType; source: string[]; variant?: 0 | 1 | 2; optional?: number; text?: Record<string, string> };
 
 function words(s: string) { return s.trim() ? s.trim().split(/\s+/).length : 0; }
-function readMs(s: string) { return (words(s) / (hasDeva(s) ? 2.2 : 2.6)) * 1000; }
+function readMs(s: string) { return (words(s) / (hasIndic(s) ? 2.2 : 2.6)) * 1000; }
 
 export function sceneId(type: string, source: string[], occ: number) {
   return (fnv1a(type + "|" + (source[0] || "") + "|" + occ).toString(36) + "00000000").slice(0, 8);

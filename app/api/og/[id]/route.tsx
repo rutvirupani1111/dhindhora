@@ -1,5 +1,6 @@
 import { ImageResponse } from "next/og";
 import { getShared } from "@/lib/share";
+import { REGIONAL, isRegional } from "@/packages/renderer/core";
 import { STYLES } from "@/packages/renderer/styles";
 
 type Font = { name: string; data: ArrayBuffer; weight: 400; style: "normal" };
@@ -27,8 +28,12 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const [p, fonts] = await Promise.all([getShared(id), signFonts()]);
   const st = STYLES[(p?.doc.style || "truck") as keyof typeof STYLES];
   const pins = p?.doc.brief.colors?.length ? p.doc.brief.colors : st.accents;
-  const title = (p ? p.title : "Dhindhora").slice(0, 40);
-  const line = (p?.doc.brief.oneLiner || "Apni dukaan ka dhindhora peeto").slice(0, 80);
+  // Satori places letters one by one and cannot join Indic ones (a Gujarati or Tamil vowel sign lands beside its
+  // letter, not on it), so a translated copy's card speaks in Latin letters: its Latin name and its language
+  const brief = p?.doc.brief;
+  const regional = brief && isRegional(brief.lang) ? REGIONAL[brief.lang] : null;
+  const title = (regional ? brief?.nameLatin || "Dhindhora" : p ? p.title : "Dhindhora").slice(0, 40);
+  const line = (regional ? `${regional.en} mein dhindhora` : brief?.oneLiner || "Apni dukaan ka dhindhora peeto").slice(0, 80);
   const titlePx = title.length > 26 ? 70 : title.length > 16 ? 84 : 104;
   const face = fonts.length ? "Yatra One" : undefined;
   return new ImageResponse(

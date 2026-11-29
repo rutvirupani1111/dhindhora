@@ -211,3 +211,9 @@ html.calm *, html.calm *::before, html.calm *::after { transition-duration: 200m
   html:not(.calm) .kites .kite-b { animation: kite-sway 2.6s steps(4) infinite alternate-reverse; transform-box: fill-box; transform-origin: 50% 100%; }
 }
 @keyframes kite-sway { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+
+/* Bolo: the dhol's skin swells with the voice (a level meter only; nothing is played back) */
+.bolo-skin { transform: scale(calc(1 + var(--lvl, 0) * 0.12)); transition: transform 70ms linear; }
+.bolo[aria-pressed="true"] { background: var(--genda); }
+html.calm .bolo-skin { transform: none; }
+@media (prefers-reduced-motion: reduce) { .bolo-skin { transform: none; } }

@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import type { Doc } from "@/packages/renderer/core";
 import { frameAt, totalMs } from "@/packages/renderer/frame";
 import { dims } from "@/packages/renderer/layout";
-import { loadStyleFonts } from "@/lib/client/fonts";
+import { loadDocFonts } from "@/lib/client/fonts";
 
 const imgCache = new Map<string, HTMLImageElement>();
 function image(hash: string) {
@@ -46,7 +46,7 @@ export function DocCanvas({ doc, t = 0, playing = false, className, detail = 1, 
       frameAt(c.getContext("2d")!, doc, time, { width: w, height: h, detail, assets: assetsFor(doc) });
       onDraw?.();
     };
-    loadStyleFonts(doc.style).then(() => {
+    loadDocFonts(doc).then(() => {
       if (!alive) return;
       // a still frame paints at once, then once more when its photos and logo have arrived
       if (!playing) { draw(t); assetsLoaded(doc).then(() => { if (alive) draw(t); }); return; }

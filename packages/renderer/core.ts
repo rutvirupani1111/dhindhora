@@ -1,7 +1,11 @@
 // Doc model, deterministic PRNG, colour maths and easing. Zero dependencies.
-export const RENDERER_VERSION = "1.1.0";
-/** Every player version ever shipped under /r/<v>/. Their layout maths is the same, so a lock from any of them is valid. */
-export const RENDERERS: readonly string[] = ["1.0.0", "1.1.0"];
+export const RENDERER_VERSION = "1.2.0";
+/**
+ * Every player version ever shipped under /r/<v>/. Their layout maths is the same, so a lock from any of them is valid.
+ * 1.2.0 draws the regional scripts (Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Gurmukhi). Files under /r/
+ * are cached as immutable for a year, so a new version number is how a phone that already holds 1.1.0 gets them.
+ */
+export const RENDERERS: readonly string[] = ["1.0.0", "1.1.0", "1.2.0"];
 export const FPS = 30;
 export const FRAME_MS = 1000 / FPS;
 
@@ -17,8 +21,28 @@ export type NumberItem = {
   suffix: "" | "+" | "%" | "k" | "L" | "x" | " saal" | " seats";
   label: string; sample: boolean;
 };
+/** Writing systems the video can draw. Latin and Devanagari come with every style; the rest load only when used. */
+export type Script = "latn" | "deva" | "beng" | "guru" | "gujr" | "taml" | "telu" | "knda" | "mlym";
+export type RegionalLang = "mr" | "gu" | "bn" | "ta" | "te" | "kn" | "ml" | "pa";
+export type Lang = "en" | "hi" | "hinglish" | RegionalLang;
+/** The languages a promo can be copied into. native names the language in its own script, for titles and buttons. */
+export const REGIONAL: Record<RegionalLang, { native: string; en: string; script: Script }> = {
+  gu: { native: "ગુજરાતી", en: "Gujarati", script: "gujr" },
+  mr: { native: "मराठी", en: "Marathi", script: "deva" },
+  bn: { native: "বাংলা", en: "Bengali", script: "beng" },
+  ta: { native: "தமிழ்", en: "Tamil", script: "taml" },
+  te: { native: "తెలుగు", en: "Telugu", script: "telu" },
+  kn: { native: "ಕನ್ನಡ", en: "Kannada", script: "knda" },
+  ml: { native: "മലയാളം", en: "Malayalam", script: "mlym" },
+  pa: { native: "ਪੰਜਾਬੀ", en: "Punjabi", script: "guru" },
+};
+export const REGIONAL_LANGS = Object.keys(REGIONAL) as RegionalLang[];
+export const isRegional = (l: string): l is RegionalLang => Object.prototype.hasOwnProperty.call(REGIONAL, l);
+/** The words a scene writes by itself (not from the brief's own lines). A translated copy carries them in its language. */
+export type Labels = { priceTag?: string; countdown?: string; daysLeft?: string };
+export const DEFAULT_LABELS: Required<Labels> = { priceTag: "Ab sirf", countdown: "Offer khatam hone mein", daysLeft: "din baaki" };
 export type Brief = {
-  lang: "en" | "hi" | "hinglish";
+  lang: Lang;
   name: string;
   oneLiner: string;
   points: { id: string; text: string }[];
@@ -29,6 +53,10 @@ export type Brief = {
   photos?: { hash: string; w: number; h: number }[];
   cta: { text: string; phone?: string; address?: string; url?: string };
   offer?: { oldPrice?: number; newPrice?: number; endsOn?: string };
+  /** A translated copy's own words for the price tag and the countdown; absent means the Hinglish defaults. */
+  labels?: Labels;
+  /** The shop's name in Latin letters, kept on a translated copy: link previews cannot join Indic letters, so they show this. */
+  nameLatin?: string;
 };
 export type TextBlock = { lines: string[]; px: number; family: string; weight: number; box: [number, number, number, number]; align: "left" | "center" };
 export type LayoutLock = { rv: string; aspect: Aspect; style: StyleId; blocks: Record<string, TextBlock>; days?: number; qr?: { n: number; bits: string }; sig: string };
@@ -160,6 +188,17 @@ export function ensureContrast(fg: string, bg: string, largeText = false) {
 }
 export const isHex = (s: string) => /^#[0-9a-fA-F]{6}$/.test(s);
 export const hasDeva = (s: string) => /[ऀ-ॿ]/.test(s);
+const SCRIPT_RANGES: [Script, RegExp][] = [
+  ["beng", /[ঀ-৿]/], ["guru", /[਀-੿]/], ["gujr", /[઀-૿]/], ["taml", /[஀-௿]/],
+  ["telu", /[ఀ-౿]/], ["knda", /[ಀ-೿]/], ["mlym", /[ഀ-ൿ]/],
+];
+/** The first regional script (not Latin, not Devanagari) in a string, or null. One line is written in one script. */
+export function regionalScript(s: string): Script | null {
+  for (const [sc, re] of SCRIPT_RANGES) if (re.test(s)) return sc;
+  return null;
+}
+/** Any Indic letter: these read a little slower and need a little more line room than Latin. */
+export const hasIndic = (s: string) => /[ऀ-ൿ]/.test(s);
 
 // ---- migrate on read ----
 const migrations: Record<number, (d: any) => any> = {};
