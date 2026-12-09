@@ -32,4 +32,5 @@ export const idb = {
   delDoc: (id: string) => tx("docs", "readwrite", (s) => { s.delete(id); }),
   getHist: (id: string) => tx<Hist>("hist", "readonly", (s) => s.get(id)),
   putHist: (v: Hist) => tx("hist", "readwrite", (s) => { s.put(v); }),
+  delHist: (id: string) => tx("hist", "readwrite", (s) => { s.delete(id); }),
 };

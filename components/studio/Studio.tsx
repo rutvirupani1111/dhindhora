@@ -112,11 +112,15 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
       toast(lang === "en" ? "That link belonged to another video, so this one got its own new link." : "Wo link kisi aur video ka tha, isliye is video ko naya link mila.");
     };
     const lostIt = () => setLost({ copy: useStudio.getState().doc, why: "not_yours" });
+    // the first save names the shop on the server: the address bar follows quietly, nothing for the owner to do
+    const moved = (e: Event) => router.replace(`/studio/${(e as CustomEvent<{ to: string }>).detail.to}?at=${at}`, { scroll: false });
+    window.addEventListener("dh-moved", moved);
     window.addEventListener("dh-saved", ok); window.addEventListener("dh-offline", off); window.addEventListener("dh-server-error", srv);
     window.addEventListener("dh-rejected", rejected); window.addEventListener("dh-forked", forked); window.addEventListener("dh-lost", lostIt);
     return () => {
       window.removeEventListener("dh-saved", ok); window.removeEventListener("dh-offline", off); window.removeEventListener("dh-server-error", srv);
       window.removeEventListener("dh-rejected", rejected); window.removeEventListener("dh-forked", forked); window.removeEventListener("dh-lost", lostIt);
+      window.removeEventListener("dh-moved", moved);
     };
   }, [setDrum, toast, lang, router, at]);
 

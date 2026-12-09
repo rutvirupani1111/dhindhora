@@ -13,6 +13,13 @@ async function batched(sql: string) {
 
 export async function GET(req: Request) {
   if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) return new Response("unauthorized", { status: 401 });
+  // a guest's unpublished drafts go to Deleted (restorable for 30 days) once the guest has not visited for 90 days;
+  // the home page tells guests this rule up front. Published links and accounts are never touched here.
+  const expired = await batched(
+    `update projects set deleted_at = now() where id in (select p.id from projects p join users u on u.id = p.owner_id
+       where u.kind = 'guest' and p.deleted_at is null and p.published_doc is null and p.updated_at < now() - interval '90 days'
+         and coalesce(u.last_seen_at, u.created_at) < now() - interval '90 days' limit 1000) returning id`,
+  );
   const projects = await batched(
     "delete from projects where id in (select id from projects where deleted_at < now() - interval '30 days' limit 1000) returning id",
   );
@@ -38,5 +45,5 @@ export async function GET(req: Request) {
   const [{ bytes }] = await db.query<{ bytes: string }>("select pg_database_size(current_database())::text as bytes");
   const mb = Math.round(Number(bytes) / 1048576);
   if (mb > 350) console.warn(`dhindhora: database is ${mb} MB of the 512 MB free plan`);
-  return Response.json({ projects, logos, guests, buckets, sessions, remixes, ai_days: aiDays, db_mb: mb });
+  return Response.json({ expired, projects, logos, guests, buckets, sessions, remixes, ai_days: aiDays, db_mb: mb });
 }

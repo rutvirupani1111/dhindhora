@@ -224,12 +224,20 @@ export const useStudio = create<S>((set, get) => {
         if (!r.ok) throw new Error("server");
         retryN = 0;
         const still = get().doc === sent;
+        // a first save gets its real id from the server: the id made on this phone was only a draft key
+        const moved = s.version === 0 && typeof j.id === "string" && j.id !== s.id && get().id === s.id ? { from: s.id, to: j.id as string } : null;
         set({ retryAt: null });
         set({
+          ...(moved ? { id: moved.to } : {}),
           version: j.version, base: sent, serverVersion: j.version, sync: still ? "sent" : "local",
           past: get().past.map((e, i) => (i < sentLen ? { ...e, confirmed: true, failed: false } : e)),
         });
         persist();
+        if (moved) {
+          idb.delDoc(moved.from); idb.delHist(moved.from);
+          idb.putHist({ id: moved.to, past: get().past, future: get().future });
+          window.dispatchEvent(new CustomEvent("dh-moved", { detail: moved }));
+        }
         if (!still) schedule(300);
         window.dispatchEvent(new CustomEvent("dh-saved", { detail: { version: j.version } }));
       } catch (e) {

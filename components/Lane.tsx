@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type { Doc } from "@/packages/renderer/core";
 import { RENDERER_VERSION } from "@/packages/renderer/core";
+import { textOn } from "@/packages/renderer/styles";
 import { idb, type Local } from "@/lib/client/idb";
 import { newProjectId } from "@/lib/client/newdoc";
 import type { StrKey } from "@/lib/strings";
@@ -50,6 +51,24 @@ function Preview({ doc, label, autoPlay = false }: { doc: Doc; label: string; au
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d={playing ? "M6 5h4v14H6zM14 5h4v14h-4z" : "M7 5v14l12-7z"} /></svg>
         {playing ? t("pause") : t("play")}
       </button>
+    </div>
+  );
+}
+
+/** A shop's card picture, pinned inside its square so it can never stretch the card: the first frame of the video,
+ *  or, before the video is made, the shop's name on its own colour. */
+function Thumb({ doc, label }: { doc: Doc; label: string }) {
+  if (!doc.scenes.length) {
+    const bg = doc.brief.colors?.[0] || "#1B1A17";
+    return (
+      <div className="absolute inset-0 grid place-items-center p-4 text-center" style={{ background: bg }} role="img" aria-label={label}>
+        <span className="font-display text-[22px] leading-tight break-words line-clamp-4" style={{ color: textOn("#F6E9D2", bg) }}>{doc.brief.name || label}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="absolute inset-0 bg-kohl grid place-items-center">
+      <div className={doc.aspect === "16:9" ? "w-full" : "h-full"} style={{ aspectRatio: doc.aspect.replace(":", "/") }}><DocCanvas doc={doc} t={0} detail={1} label={label} /></div>
     </div>
   );
 }
@@ -188,6 +207,7 @@ export function Lane({ demos }: { demos: Demo[] }) {
             <h2 id="yours" className="font-display text-[26px] m-0">{t("yours")}</h2>
             {(rows?.length || unsaved.length) ? <button className="min-h-[48px] px-5 rounded-xl bg-haldi text-kohl font-bold border-0 cursor-pointer" onClick={newShop}>{t("newVideo")}</button> : null}
           </div>
+          {me?.kind === "guest" && !!rows?.length && <p className="m-0 mb-4 text-[15px] leading-snug text-chai/90 max-w-[46em]">{t("guestKeep")} <Link href="/signin" className="text-chai font-bold underline">{t("keepSignin")}</Link></p>}
           {rows === null ? <p className="text-chai/80">…</p> : (rows.length === 0 && unsaved.length === 0) ? (
             <div className="bg-chai text-kohl rounded-xl p-5 max-w-[520px]">
               <p className="m-0 mb-3 text-[17px]">{t("empty")}</p>
@@ -197,7 +217,7 @@ export function Lane({ demos }: { demos: Demo[] }) {
             <ul className="m-0 p-0 list-none grid gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
               {unsaved.map((l) => (
                 <li key={l.id} className="bg-chai text-kohl rounded-xl overflow-hidden flex flex-col">
-                  <Link href={`/studio/${l.id}?at=parchi`} className="block bg-kohl aspect-square no-underline"><Preview doc={l.doc} label={l.doc.brief.name} /></Link>
+                  <Link href={`/studio/${l.id}?at=parchi`} className="relative block bg-kohl aspect-square overflow-hidden no-underline" aria-label={`${t("open")}: ${l.doc.brief.name}`}><Thumb doc={l.doc} label={l.doc.brief.name} /></Link>
                   <div className="p-3 flex flex-col gap-2">
                     <p className="m-0 font-bold leading-tight break-words">{l.doc.brief.name}</p>
                     <span className="self-start text-[13px] font-bold bg-[#FFE3A3] text-kohl rounded px-2 py-0.5">{t("notSaved")}</span>
@@ -209,8 +229,8 @@ export function Lane({ demos }: { demos: Demo[] }) {
                 const local = locals.find((x) => x.id === r.id);
                 return (
                   <li key={r.id} className="bg-chai text-kohl rounded-xl overflow-hidden flex flex-col">
-                    <Link href={`/studio/${r.id}?at=booth`} className="block bg-kohl aspect-square no-underline" aria-label={`${t("open")}: ${r.title}`}>
-                      <div className="h-full grid place-items-center"><div className="h-full" style={{ aspectRatio: r.aspect.replace(":", "/") }}><DocCanvas doc={rowDoc(r, local)} t={0} detail={1} label={r.title} /></div></div>
+                    <Link href={`/studio/${r.id}?at=booth`} className="relative block bg-kohl aspect-square overflow-hidden no-underline" aria-label={`${t("open")}: ${r.title}`}>
+                      <Thumb doc={rowDoc(r, local)} label={r.title} />
                     </Link>
                     <div className="p-3 flex flex-col gap-2 flex-1">
                       <p className="m-0 font-bold leading-tight break-words">{r.title}</p>

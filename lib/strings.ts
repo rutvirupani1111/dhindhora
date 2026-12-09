@@ -33,6 +33,8 @@ export const STRINGS = {
   signin: { en: "Sign in", "hi-Latn": "Sign in" },
   signout: { en: "Sign out", "hi-Latn": "Sign out" },
   notSaved: { en: "Not saved yet. Retry", "hi-Latn": "Abhi save nahi hua. Phir try karo" },
+  guestKeep: { en: "These are saved without an account. If you do not visit for 90 days, videos without a link are removed.", "hi-Latn": "Ye bina account ke save hain. 90 din tak na aayein to bina link wale video hat jaate hain." },
+  keepSignin: { en: "Sign in to keep them", "hi-Latn": "Rakhne ke liye sign in kijiye" },
   st_draft: { en: "Draft", "hi-Latn": "Draft" },
   st_exported: { en: "Downloaded", "hi-Latn": "Download hua" },
   st_unlisted: { en: "Link shared", "hi-Latn": "Link bana" },
