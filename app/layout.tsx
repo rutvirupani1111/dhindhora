@@ -10,11 +10,17 @@ const baloo = Baloo_2({ weight: ["500", "700"], subsets: ["latin", "devanagari"]
 const martian = Martian_Mono({ weight: "400", subsets: ["latin"], display: "swap", variable: "--f-martian", adjustFontFallback: true });
 
 export const metadata: Metadata = {
-  title: "Dhindhora (ढिंढोरा): apni dukaan ka dhindhora peeto",
-  description: "Hindi, English ya Hinglish mein chhoti parchi bharo. Muft studio usse haath se rangi, bina awaaz wali promo video bana deta hai, WhatsApp Status, Reels aur Shorts ke liye.",
+  title: { default: "Dhindhora: free promo videos for your shop", template: "%s | Dhindhora" },
+  description: "Type your shop name and offer. Get a free 15-second promo video for WhatsApp Status, and a link your customers can open to call or WhatsApp you.",
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://dhindhora.vercel.app"),
   manifest: "/manifest.webmanifest",
-  icons: { icon: "/icon.svg" },
+  icons: { icon: [{ url: "/favicon.ico", sizes: "32x32" }, { url: "/icon.svg", type: "image/svg+xml" }], apple: "/apple-touch-icon.png" },
+  openGraph: {
+    type: "website", siteName: "Dhindhora", url: "/", title: "Make a free promo video for your shop",
+    description: "A 15-second video for WhatsApp Status, and a link with Call and WhatsApp buttons. Free.",
+    images: [{ url: "/og-home.png", width: 1200, height: 630, alt: "Make a free promo video for your shop" }],
+  },
+  twitter: { card: "summary_large_image", images: ["/og-home.png"] },
 };
 export const viewport: Viewport = { themeColor: "#2B1E2F", width: "device-width", initialScale: 1 };
 
@@ -23,7 +29,7 @@ export const viewport: Viewport = { themeColor: "#2B1E2F", width: "device-width"
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   await headers();
   return (
-    <html lang="hi-Latn" className={`${yatra.variable} ${rozha.variable} ${baloo.variable} ${martian.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${yatra.variable} ${rozha.variable} ${baloo.variable} ${martian.variable}`} suppressHydrationWarning>
       <body>
         <Shell>{children}</Shell>
       </body>

@@ -1,7 +1,7 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { STRINGS, type Lang, type StrKey } from "@/lib/strings";
-import { Drummer, type DrumState } from "./Drummer";
+import type { DrumState } from "./Drummer";
 
 type Ctx = {
   lang: Lang; setLang: (l: Lang) => void; t: (k: StrKey) => string;
@@ -18,12 +18,10 @@ function readLS(k: string) { try { return localStorage.getItem(k); } catch { ret
 function writeLS(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } }
 
 export function Shell({ children }: { children: React.ReactNode }) {
-  const [lang, setLangS] = useState<Lang>("hi-Latn");
+  const [lang, setLangS] = useState<Lang>("en");
   const [calm, setCalmS] = useState(false);
   const [msg, setMsg] = useState("");
   const [drum, setDrumS] = useState<DrumState>("idle");
-  const [chit, setChit] = useState<string | null>(null);
-  const [beatN, setBeatN] = useState(0);
   const [toastS, setToast] = useState<{ msg: string; action?: { label: string; run: () => void }; id: number } | null>(null);
   const tRef = useRef<number | undefined>(undefined);
 
@@ -36,16 +34,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
     if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   }, []);
   useEffect(() => { document.documentElement.classList.toggle("calm", calm); }, [calm]);
+  useEffect(() => { document.documentElement.lang = lang === "en" ? "en" : "hi-Latn"; }, [lang]);
 
   const setLang = useCallback((l: Lang) => { setLangS(l); writeLS("dh.lang", l); }, []);
   const setCalm = useCallback((c: boolean) => { setCalmS(c); writeLS("dh.calm", c ? "1" : "0"); }, []);
   const announce = useCallback((s: string) => { setMsg(""); requestAnimationFrame(() => setMsg(s)); }, []);
+  // screen readers hear plain status words; there is no mascot on working screens
   const setDrum = useCallback((s: DrumState, c?: string) => {
-    setDrumS(s); setChit(c ?? null);
-    const names: Record<DrumState, string> = { idle: "", drum: "Dhol baj raha hai: video ban rahi hai", beat: "Dhol pe teen thaap", nod: "Bhej diya", shrug: "Yahin rakh liya, net aate hi bhej denge", wave: "Chhap gaya" };
-    if (names[s]) announce(c || names[s]);
+    setDrumS(s);
+    const names: Record<DrumState, string> = { idle: "", drum: "Making the video", beat: "", nod: "Saved", shrug: "Saved on this phone. It will upload when you are online.", wave: "Done" };
+    if (c || names[s]) announce(c || names[s]);
   }, [announce]);
-  const beat = useCallback(() => setBeatN((n) => n + 1), []);
+  const beat = useCallback(() => undefined, []);
   const toast = useCallback((m: string, action?: { label: string; run: () => void }) => {
     window.clearTimeout(tRef.current);
     setToast({ msg: m, action, id: Date.now() });
@@ -61,7 +61,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <C.Provider value={value}>
       {children}
-      <Drummer state={drum} chit={chit} calm={calm} beatSignal={beatN} />
       <div aria-live="polite" role="status" className="sr-only">{msg}</div>
       {toastS && (
         // in the studio it sits under the header (see .dh-toast), never over Chalao or the video; only its button takes taps

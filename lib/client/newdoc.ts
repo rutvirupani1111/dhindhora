@@ -3,9 +3,9 @@ import { RENDERER_VERSION, nanoid, type Brief, type Doc } from "@/packages/rende
 export function newProjectId() { return nanoid(10); }
 export function blankBrief(): Brief {
   return {
-    lang: "hinglish", name: "", oneLiner: "",
+    lang: "en", name: "", oneLiner: "",
     points: [{ id: "p1", text: "" }, { id: "p2", text: "" }, { id: "p3", text: "" }],
-    numbers: [], colors: ["#D7261E"], cta: { text: "Aaj hi aaiye", phone: "", address: "", url: "" }, offer: {},
+    numbers: [], colors: ["#D7261E"], cta: { text: "Visit today", phone: "", address: "", url: "" }, offer: {},
   };
 }
 export function blankDoc(): Doc {

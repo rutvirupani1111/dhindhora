@@ -5,10 +5,10 @@ import type { Assets } from "@/packages/renderer/scenes";
 
 export type Preset = { id: "status" | "reel" | "square" | "wide"; label: string; use: string; useEn: string; w: number; h: number; cap?: number; bps: (durS: number) => number };
 export const PRESETS: Preset[] = [
-  { id: "status", label: "Status", use: "WhatsApp, 720p", useEn: "WhatsApp, 720p", w: 720, h: 1280, cap: 30, bps: (d) => Math.min(2_500_000, ((5_000_000 * 8) / d) * 0.92) },
-  { id: "reel", label: "Reel", use: "Insta, Shorts", useEn: "Insta, Shorts", w: 1080, h: 1920, bps: () => 6_000_000 },
-  { id: "square", label: "Square", use: "Post", useEn: "Feed post", w: 1080, h: 1080, bps: () => 5_000_000 },
-  { id: "wide", label: "Wide", use: "YouTube", useEn: "YouTube", w: 1920, h: 1080, bps: () => 6_000_000 },
+  { id: "status", label: "WhatsApp Status", use: "WhatsApp Status", useEn: "WhatsApp Status", w: 720, h: 1280, cap: 30, bps: (d) => Math.min(2_500_000, ((5_000_000 * 8) / d) * 0.92) },
+  { id: "reel", label: "Instagram Reel", use: "Instagram Reel", useEn: "Instagram Reel", w: 1080, h: 1920, bps: () => 6_000_000 },
+  { id: "square", label: "Square post", use: "Square post", useEn: "Square post", w: 1080, h: 1080, bps: () => 5_000_000 },
+  { id: "wide", label: "YouTube", use: "YouTube", useEn: "YouTube", w: 1920, h: 1080, bps: () => 6_000_000 },
 ];
 
 /** webcodecs: the codec the fast frame-exact path will use; mime: the MediaRecorder fallback's type. */
@@ -35,9 +35,9 @@ async function askFormat(): Promise<Probe> {
   const mp4 = ["video/mp4;codecs=avc1.42E01F", "video/mp4;codecs=avc1", "video/mp4"].find((m) => MR?.isTypeSupported?.(m)) || "";
   const webm = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((m) => MR?.isTypeSupported?.(m)) || "";
   const webcodecs = avc ? "avc" : vp9 ? "vp9" : null;
-  if (avc || mp4) return { kind: "mp4", mime: mp4 || webm, webcodecs, message: "Is device pe MP4 banega" };
-  if (vp9 || webm) return { kind: "webm", mime: webm, webcodecs, message: "Is browser pe WebM banega. WhatsApp Status ke liye Chrome mein kholo" };
-  return { kind: "none", mime: "", webcodecs: null, message: "Is browser pe export nahi hoga. Link bhejo." };
+  if (avc || mp4) return { kind: "mp4", mime: mp4 || webm, webcodecs, message: "MP4 video" };
+  if (vp9 || webm) return { kind: "webm", mime: webm, webcodecs, message: "This browser makes a WebM video, which WhatsApp Status does not take. Open this page in Chrome for an MP4." };
+  return { kind: "none", mime: "", webcodecs: null, message: "This browser cannot make a video file. Share a link instead." };
 }
 
 type Opts = { signal: AbortSignal; onProgress: (done: number, total: number, etaS: number) => void; assets: Assets; maxMs?: number };
@@ -45,8 +45,13 @@ type Opts = { signal: AbortSignal; onProgress: (done: number, total: number, eta
 function outSize(doc: Doc, preset: Preset) {
   return doc.aspect === "9:16" ? [preset.w, preset.h] : doc.aspect === "1:1" ? [Math.min(preset.w, preset.h), Math.min(preset.w, preset.h)] : [Math.max(preset.w, preset.h), Math.min(preset.w, preset.h)];
 }
+/** The shop's name as a file name, keeping Hindi vowel signs (\p{M}); a name with no letters gets the date instead. */
 function fileName(doc: Doc, ext: string) {
-  return (doc.brief.name || "dhindhora").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 30) + "." + ext;
+  const base = (doc.brief.name || "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
+  const cut = Array.from(base).slice(0, 40).join("").replace(/-+$/, "");
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+  return (cut || `shop-promo-${stamp}`) + "." + ext;
 }
 const abortErr = () => new DOMException("cancelled", "AbortError");
 
@@ -136,13 +141,22 @@ function renderRealtime(doc: Doc, preset: Preset, probe: Probe, opts: Opts): Pro
   });
 }
 
-export async function handOff(file: File) {
-  const nav = navigator as any;
-  if (nav.canShare?.({ files: [file] })) {
-    try { await nav.share({ files: [file], title: file.name }); return "shared"; } catch { /* user closed the sheet */ }
-  }
+/** Saves the file to the device's downloads. */
+export function saveFile(file: File) {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(file); a.download = file.name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  return "downloaded";
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+/** Whether this device can hand the file to WhatsApp and other apps through the share sheet. */
+export function canShareFile(file: File) {
+  const nav = navigator as any;
+  return !!nav.canShare?.({ files: [file] });
+}
+/** Opens the share sheet. Must run straight from a tap: browsers refuse share() after a long render. */
+export async function shareFile(file: File): Promise<"shared" | "cancelled" | "failed"> {
+  try { await (navigator as any).share({ files: [file], title: file.name }); return "shared"; }
+  catch (e) { return (e as Error).name === "AbortError" ? "cancelled" : "failed"; }
+}
+/** A laptop with a mouse gets the file in Downloads straight away; a phone gets a choice of Save or Share. */
+export const isDesktop = () => typeof matchMedia !== "undefined" && matchMedia("(pointer: fine)").matches;

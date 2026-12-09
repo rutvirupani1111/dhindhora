@@ -3,19 +3,12 @@ import { create } from "zustand";
 import type { Doc } from "@/packages/renderer/core";
 import { relayout, setQrEncoder } from "@/packages/renderer/layout";
 import { docScripts } from "@/packages/renderer/styles";
-import qrcode from "qrcode-generator";
+import { encodeQr } from "@/lib/qr";
 import { loadDocFonts, loadScriptFonts, scriptFontsReady } from "./fonts";
 import { idb, type HistEntry } from "./idb";
 import { newProjectId } from "./newdoc";
 
-setQrEncoder((text) => {
-  try {
-    const q = qrcode(0, "M"); q.addData(text); q.make();
-    const n = q.getModuleCount(); let bits = "";
-    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) bits += q.isDark(r, c) ? "1" : "0";
-    return { n, bits };
-  } catch { return undefined; }
-});
+setQrEncoder(encodeQr);
 
 export type SyncState = "idle" | "local" | "sending" | "sent" | "failed" | "conflict";
 const HIST_CAP = 200;
@@ -66,6 +59,8 @@ type S = {
   id: string | null; doc: Doc | null; version: number; base: Doc | null;
   past: HistEntry[]; future: HistEntry[];
   sync: SyncState; serverVersion: number; publishedVersion: number | null; visibility: string; status: string;
+  /** When the server asked us to wait (too many saves from this network): the time the next try goes out. */
+  retryAt: number | null;
   conflict: { mine: Doc; theirs: Doc; version: number } | null;
   load: (id: string, doc: Doc, version: number, base: Doc | null, meta?: { visibility?: string; status?: string; publishedVersion?: number | null }, opts?: { saveLayout?: boolean }) => Promise<void>;
   commit: (label: string, fn: (d: Doc) => Doc, opts?: { coalesce?: string }) => void;
@@ -90,6 +85,8 @@ const BACKOFF = [2000, 5000, 15000, 60000];
 export const useStudio = create<S>((set, get) => {
   const persist = () => {
     const s = get(); if (!s.id || !s.doc) return;
+    // a copy in conflict is this tab's own: it is never written over the shared phone copy another tab will read
+    if (s.conflict || s.sync === "conflict") return;
     idb.putDoc({ id: s.id, doc: s.doc, version: s.version, base: s.base, dirty: s.sync !== "sent" && s.sync !== "idle", updatedAt: Date.now(), visibility: s.visibility, status: s.status, publishedVersion: s.publishedVersion });
     window.clearTimeout(histTimer);
     histTimer = window.setTimeout(() => { const t = get(); if (t.id) idb.putHist({ id: t.id, past: t.past, future: t.future }); }, 500);
@@ -112,7 +109,7 @@ export const useStudio = create<S>((set, get) => {
   if (typeof window !== "undefined") window.addEventListener("online", () => { retryN = 0; schedule(50); });
 
   return {
-    id: null, doc: null, version: 0, base: null, past: [], future: [], sync: "idle", serverVersion: 0, publishedVersion: null, visibility: "private", status: "draft", conflict: null,
+    id: null, doc: null, version: 0, base: null, past: [], future: [], sync: "idle", serverVersion: 0, publishedVersion: null, visibility: "private", status: "draft", conflict: null, retryAt: null,
     async load(id, doc, version, base, meta, opts) {
       // the layout lock measures text with the video fonts, so they must be in before relayout runs;
       // a slow or offline font gives up after 2.5 s rather than holding the studio closed
@@ -213,8 +210,9 @@ export const useStudio = create<S>((set, get) => {
           return;
         }
         if (r.status === 429) {
-          set({ sync: "local" }); persist();
-          schedule(1000 * Math.min(120, Number(r.headers.get("Retry-After")) || 30));
+          const wait = 1000 * Math.min(120, Number(r.headers.get("Retry-After")) || 30);
+          set({ sync: "local", retryAt: Date.now() + wait }); persist();
+          schedule(wait);
           return;
         }
         if (r.status >= 400 && r.status < 500) {
@@ -226,6 +224,7 @@ export const useStudio = create<S>((set, get) => {
         if (!r.ok) throw new Error("server");
         retryN = 0;
         const still = get().doc === sent;
+        set({ retryAt: null });
         set({
           version: j.version, base: sent, serverVersion: j.version, sync: still ? "sent" : "local",
           past: get().past.map((e, i) => (i < sentLen ? { ...e, confirmed: true, failed: false } : e)),

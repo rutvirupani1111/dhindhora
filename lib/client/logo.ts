@@ -2,7 +2,7 @@
 // Logo pipeline, all in the browser. SVG is drawn through an <img> from a blob URL, so scripts never run; only the raster is kept.
 
 export async function processLogo(file: File, removeBg: boolean): Promise<{ blob: Blob; w: number; h: number }> {
-  if (!/^image\/(png|jpeg|webp|svg\+xml)$/.test(file.type)) throw new Error("PNG, JPG, WebP ya SVG chuno");
+  if (!/^image\/(png|jpeg|webp|svg\+xml)$/.test(file.type)) throw new Error("Please choose a PNG, JPG, WebP or SVG logo.");
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
@@ -19,7 +19,7 @@ export async function processLogo(file: File, removeBg: boolean): Promise<{ blob
       const blob: Blob | null = await new Promise((r) => c.toBlob(r, "image/webp", q));
       if (blob && blob.type === "image/webp" && blob.size <= 64 * 1024) return { blob, w, h };
     }
-    throw new Error("Logo bahut bhaari hai");
+    throw new Error("This logo file is too big. Please choose a smaller one.");
   } finally { URL.revokeObjectURL(url); }
 }
 
@@ -28,7 +28,7 @@ export async function processLogo(file: File, removeBg: boolean): Promise<{ blob
  * the file is at most 64 KB; if even quality 0.4 is too heavy, the photo shrinks to 720 and then 560 px and tries again.
  */
 export async function processPhoto(file: File): Promise<{ blob: Blob; w: number; h: number }> {
-  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error("Photo PNG, JPG ya WebP mein chuno");
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error("Please choose a PNG, JPG or WebP photo.");
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
@@ -47,7 +47,7 @@ export async function processPhoto(file: File): Promise<{ blob: Blob; w: number;
         if (blob && blob.type === "image/webp" && blob.size <= 64 * 1024) return { blob, w, h };
       }
     }
-    throw new Error("Photo bahut bhaari hai, koi aur chuno");
+    throw new Error("This photo file is too big. Please choose another one.");
   } finally { URL.revokeObjectURL(url); }
 }
 

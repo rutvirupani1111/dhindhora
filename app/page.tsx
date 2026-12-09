@@ -1,5 +1,3 @@
-import { headers } from "next/headers";
-import { Gate } from "@/components/Gate";
 import { Lane, type Demo } from "@/components/Lane";
 import { db } from "@/lib/db";
 
@@ -16,14 +14,5 @@ async function demos(): Promise<Demo[]> {
 }
 
 export default async function Home() {
-  const nonce = (await headers()).get("x-nonce") || undefined;
-  const list = await demos();
-  return (
-    <>
-      <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{if(sessionStorage.getItem("dh.gate")==="1")document.documentElement.classList.add("gate-seen")}catch(e){}` }} />
-      <style>{`.gate-seen .gate{display:none}`}</style>
-      <Gate />
-      <Lane demos={list} />
-    </>
-  );
+  return <Lane demos={await demos()} />;
 }

@@ -1,5 +1,6 @@
 "use client";
 import { AnimatePresence, motion } from "motion/react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -11,21 +12,24 @@ import { loadStyleFonts } from "@/lib/client/fonts";
 import { idb } from "@/lib/client/idb";
 import { blankDoc, newProjectId } from "@/lib/client/newdoc";
 import { reshuffle } from "@/lib/client/edit";
-import { eq, useStudio } from "@/lib/client/store";
+import { eq, merge3, useStudio } from "@/lib/client/store";
 import { DocCanvas } from "../DocCanvas";
 import { useShell } from "../Shell";
 import { Board } from "./Board";
-import { Booth } from "./Booth";
 import { Parchi } from "./Parchi";
-import { Press } from "./Press";
+
+// the editor and the video maker (with its MP4 encoder) load only when opened, so the form appears fast on a slow phone
+const Loading = () => <div className="min-h-[50svh] grid place-items-center text-chai" role="status">Loading…</div>;
+const Booth = dynamic(() => import("./Booth").then((m) => m.Booth), { ssr: false, loading: Loading });
+const Press = dynamic(() => import("./Press").then((m) => m.Press), { ssr: false, loading: Loading });
 
 export type At = "parchi" | "board" | "booth" | "press";
-/** Four numbered steps. The verb says what you do there; the place name is the world's name for it. */
-const PLACES: { at: At; verb: string; en: string; place: string; placeEn: string }[] = [
-  { at: "parchi", verb: "Likho", en: "Write", place: "parchi", placeEn: "brief" },
-  { at: "board", verb: "Dekho", en: "Review", place: "deewar", placeEn: "wall" },
-  { at: "booth", verb: "Sajao", en: "Edit", place: "tambu", placeEn: "booth" },
-  { at: "press", verb: "Bhejo", en: "Send", place: "chhapakhana", placeEn: "press" },
+/** Four numbered steps, each named for what you do there. */
+const PLACES: { at: At; hi: string; en: string }[] = [
+  { at: "parchi", hi: "Details", en: "Details" },
+  { at: "board", hi: "Scenes", en: "Scenes" },
+  { at: "booth", hi: "Preview", en: "Preview" },
+  { at: "press", hi: "Share", en: "Share" },
 ];
 
 export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: At; ai?: boolean }) {
@@ -42,7 +46,10 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
 
   const [palette, setPalette] = useState(false);
   // this browser cannot open the shop at this URL (another phone's or account's, or closed): what it can do instead
-  const [lost, setLost] = useState<{ copy: Doc | null } | null>(null);
+  const [lost, setLost] = useState<{ copy: Doc | null; why: "not_yours" | "not_found" } | null>(null);
+  const retryAt = useStudio((s) => s.retryAt);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { if (!retryAt) return; const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i); }, [retryAt]);
   // a toast belongs to the place it was raised in: moving on clears it
   const setAt = (a: At) => { clearToast(); setAtS(a); router.replace(`/studio/${id}?at=${a}`, { scroll: false }); window.scrollTo({ top: 0 }); };
   useEffect(() => { const a = sp.get("at") as At | null; if (a && a !== at) setAtS(a); }, [sp]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -61,10 +68,10 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
       const r = await fetch(`/api/projects/${id}`).catch(() => null);
       if (!alive) return;
       // a 404 for a studio URL this browser never made (or made and lost): never a blank chit whose saves cannot land
-      if (r?.status === 404 && sp.get("new") !== "1" && (!local || local.version > 0)) {
+      if ((r?.status === 404 || r?.status === 403) && sp.get("new") !== "1" && (!local || local.version > 0)) {
         const pub = local ? null : await fetch(`/v/${id}/data.json`).then((x) => (x.ok ? x.json() : null)).catch(() => null);
         if (!alive) return;
-        setLost({ copy: local ? local.doc : pub ? migrate(pub) : null });
+        setLost({ copy: local ? local.doc : pub ? migrate(pub) : null, why: r.status === 403 ? "not_yours" : "not_found" });
         return;
       }
       if (r?.ok) {
@@ -75,7 +82,15 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
         const same = !!local && eq(local.doc, j.doc);
         // a language copy arrives from the server without a layout: it is laid out here in its script and saved once
         if (!local || same || (!local.dirty && j.version >= local.version)) await useStudio.getState().load(id, migrate(same ? local!.doc : j.doc), j.version, j.doc, meta, { saveLayout: sp.get("bhasha") === "1" });
-        else { useStudio.getState().setMeta(meta); if (local.dirty) { useStudio.setState({ sync: "local" }); useStudio.getState().flush(); } }
+        else {
+          useStudio.getState().setMeta(meta);
+          if (local.dirty && j.version > local.version) {
+            // another tab or phone saved since this copy was made: merge here, and ask only when both changed the same thing
+            const { doc: merged, conflicts } = merge3(local.base ? migrate(local.base) : migrate(j.doc), migrate(local.doc), migrate(j.doc));
+            if (conflicts.length) useStudio.setState({ conflict: { mine: migrate(local.doc), theirs: migrate(j.doc), version: j.version }, sync: "conflict" });
+            else { await useStudio.getState().load(id, merged, j.version, j.doc, meta); useStudio.setState({ sync: "local" }); useStudio.getState().flush(); }
+          } else if (local.dirty) { useStudio.setState({ sync: "local" }); useStudio.getState().flush(); }
+        }
       } else if (!local) {
         await useStudio.getState().load(id, blankDoc(), 0, null);
       } else if (local.dirty) { useStudio.setState({ sync: "local" }); useStudio.getState().flush(); }
@@ -85,18 +100,18 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
 
   useEffect(() => {
     const ok = () => { setDrum("nod"); setTimeout(() => setDrum("idle"), 600); };
-    const off = () => { setDrum("shrug", lang === "en" ? "Kept here; it goes out when the net is back" : "Yahin rakh liya, net aate hi bhej denge"); setTimeout(() => setDrum("idle"), 2400); };
-    const srv = () => toast(lang === "en" ? "The server did not answer. Trying again shortly." : "Server ne jawab nahi diya. Thodi der mein phir bhejenge.");
+    const off = () => { setDrum("shrug", lang === "en" ? "Saved on this phone. It will upload when you are online." : "Is phone pe save hai. Net aate hi upload hoga."); setTimeout(() => setDrum("idle"), 2400); };
+    const srv = () => toast(lang === "en" ? "The server did not answer. Trying again shortly." : "Server ne jawab nahi diya. Thodi der mein phir try karenge.");
     const rejected = (e: Event) => {
       const d = (e as CustomEvent<{ message: string; code: string }>).detail;
-      toast(d.message || (lang === "en" ? "This change was not accepted. Your edits are kept here." : "Ye badlaav server ne nahi liya. Likhawat yahin surakshit hai."));
+      toast(d.message || (lang === "en" ? "This change was not accepted. Your edits are kept on this phone." : "Ye badlaav server ne nahi liya. Aapka kaam is phone pe surakshit hai."));
     };
     const forked = (e: Event) => {
       const d = (e as CustomEvent<{ from: string; to: string }>).detail;
       router.replace(`/studio/${d.to}?at=${at}`, { scroll: false });
-      toast(lang === "en" ? "That address was another shop's, so this one got its own new address." : "Ye pata kisi aur dukaan ka tha, isliye is dukaan ko naya pata mila.");
+      toast(lang === "en" ? "That link belonged to another video, so this one got its own new link." : "Wo link kisi aur video ka tha, isliye is video ko naya link mila.");
     };
-    const lostIt = () => setLost({ copy: useStudio.getState().doc });
+    const lostIt = () => setLost({ copy: useStudio.getState().doc, why: "not_yours" });
     window.addEventListener("dh-saved", ok); window.addEventListener("dh-offline", off); window.addEventListener("dh-server-error", srv);
     window.addEventListener("dh-rejected", rejected); window.addEventListener("dh-forked", forked); window.addEventListener("dh-lost", lostIt);
     return () => {
@@ -134,23 +149,33 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
   }, []);
 
   const en = lang === "en";
-  // honest save sign: a shop that was never saved does not claim "sent". s is the short form for narrow phones.
+  // the save state in words: a video that was never saved does not claim "saved". s is the short form for narrow phones.
   const sign = version === 0 && (sync === "idle" || sync === "sent")
-    ? { t: en ? "Not saved yet" : "Abhi save nahi", s: en ? "○ Draft" : "○ Kaccha", c: "bg-dusk text-chai" }
-    : sync === "sent" || sync === "idle" ? { t: en ? "Saved ✓" : "Bhej diya ✓", s: en ? "✓ Saved" : "✓ Bheja", c: "bg-tota text-chai" }
-    : sync === "sending" ? { t: en ? "Saving" : "Bhej rahe hain", s: en ? "… Saving" : "… Ja raha", c: "bg-chai text-kohl" }
-    : sync === "failed" ? { t: en ? "Retry" : "Phir bhejo", s: en ? "↻ Retry" : "↻ Phir", c: "bg-mirchi text-chai" }
-    : sync === "conflict" ? { t: en ? "Two versions" : "Do version", s: en ? "! Two" : "! Do", c: "bg-genda text-kohl" }
-    : { t: en ? "Saved here" : "Yahin rakh liya", s: en ? "▣ Here" : "▣ Yahin", c: "bg-haldi text-kohl" };
+    ? { t: en ? "Not saved yet" : "Abhi save nahi", s: en ? "Not saved" : "Save nahi", c: "bg-dusk text-chai" }
+    : sync === "sent" || sync === "idle" ? { t: en ? "Saved" : "Save ho gaya", s: en ? "Saved" : "Saved", c: "bg-tota text-chai" }
+    : sync === "sending" ? { t: en ? "Saving…" : "Save ho raha…", s: en ? "Saving…" : "Saving…", c: "bg-chai text-kohl" }
+    : sync === "failed" ? { t: en ? "Not saved. Retry" : "Save nahi hua. Phir try karo", s: en ? "Retry" : "Retry", c: "bg-mirchi text-chai" }
+    : sync === "conflict" ? { t: en ? "Two versions" : "Do version", s: en ? "Two versions" : "Do version", c: "bg-genda text-kohl" }
+    : { t: en ? "Saved on this phone only" : "Sirf is phone pe save", s: en ? "On phone" : "Phone pe", c: "bg-haldi text-kohl" };
+  const waitS = retryAt ? Math.max(0, Math.ceil((retryAt - now) / 1000)) : 0;
 
   const lostSheet = lost && (
     <div className="fixed inset-0 z-[60] bg-kohl/70 flex items-end sm:items-center justify-center p-3">
       <div role="dialog" aria-modal="true" aria-labelledby="lost-h" className="w-full max-w-[480px] bg-chai text-kohl border-4 border-kohl hard-lg p-4 flex flex-col gap-3">
-        <h2 id="lost-h" className="m-0 font-display text-[24px] leading-tight">{en ? "This shop belongs to another phone or account" : "Ye dukaan kisi aur phone ya khaate ki hai"}</h2>
-        <p className="m-0 text-[15px]">{en ? "This browser cannot save to it. Sign in with the account that made it, or start a new shop here." : "Is browser se ismein save nahi hoga. Jis khaate se bani thi usse login karo, ya yahin nayi dukaan banao."}{lost.copy ? (en ? " The copy keeps everything written so far." : " Nakal mein ab tak ki saari likhawat rahegi.") : ""}</p>
-        <a className="tin-btn" href={`/signin?next=${encodeURIComponent(`/studio/${id}?at=${at}`)}`}>{en ? "Sign in" : "Login karo"}</a>
-        <button className="tin-btn chai" onClick={() => startOver(lost.copy)}>{lost.copy ? (en ? "Make a new shop from a copy" : "Iski nakal se nayi dukaan banao") : (en ? "Start a new shop" : "Nayi dukaan banao")}</button>
-        <Link href="/" className="text-peacock font-bold min-h-[44px] flex items-center">{en ? "← Back to the lane" : "← Gali mein wapas"}</Link>
+        {lost.why === "not_yours" ? (
+          <>
+            <h2 id="lost-h" className="m-0 font-display text-[24px] leading-tight">{en ? "This video belongs to another account" : "Ye video kisi aur account ka hai"}</h2>
+            <p className="m-0 text-[15px]">{en ? "This browser cannot save to it. Sign in with the account that made it, or start a new video." : "Is browser se ismein save nahi hoga. Jis account se bana tha usse sign in kijiye, ya naya video banaiye."}{lost.copy ? (en ? " The copy keeps everything written so far." : " Copy mein ab tak ka sab likha rahega.") : ""}</p>
+            <a className="tin-btn" href={`/signin?next=${encodeURIComponent(`/studio/${id}?at=${at}`)}`}>{en ? "Sign in" : "Sign in kijiye"}</a>
+          </>
+        ) : (
+          <>
+            <h2 id="lost-h" className="m-0 font-display text-[24px] leading-tight">{en ? "We can't find this video" : "Ye video nahi mila"}</h2>
+            <p className="m-0 text-[15px]">{en ? "It may not have been saved yet. Open it on the phone where you made it, or start a new one." : "Shayad ye abhi save nahi hua. Jis phone pe banaya tha wahan kholiye, ya naya banaiye."}</p>
+          </>
+        )}
+        <button className="tin-btn chai" onClick={() => startOver(lost.copy)}>{lost.copy ? (en ? "Make a new video from a copy" : "Iski copy se naya video banao") : (en ? "Start a new video" : "Naya video banao")}</button>
+        <Link href="/" className="text-peacock font-bold min-h-[44px] flex items-center">{en ? "Back to home" : "Home pe wapas"}</Link>
       </div>
     </div>
   );
@@ -158,7 +183,7 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
   if (!doc) {
     return (
       <div className="min-h-svh tent grid place-items-center p-4">
-        <div className="w-[min(92vw,420px)] aspect-[9/16] shutter-steel border-4 border-kohl" aria-label="Dukaan khul rahi hai" />
+        <div className="w-[min(92vw,420px)] aspect-[9/16] bg-kohl rounded-xl grid place-items-center text-chai font-bold" role="status">{en ? "Opening…" : "Khul raha hai…"}</div>
         {lostSheet}
       </div>
     );
@@ -170,15 +195,22 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
     <div className="min-h-svh bg-dusk text-chai">
       <header className="studio-head sticky top-0 z-30 bg-kohl border-b-4 border-haldi">
         <div className="flex items-center gap-2 px-3 py-1.5">
-          <Link href="/" className="font-display text-[22px] text-chai no-underline min-h-[44px] min-w-[44px] flex items-center" aria-label={en ? "Back to the lane" : "Gali mein wapas"}>ढिं</Link>
-          <h1 className="m-0 font-display text-[clamp(18px,4.6vw,24px)] truncate flex-1 min-w-0" style={{ viewTransitionName: `title-${id}` }}>{doc.brief.name || (en ? "New shop" : "Nayi dukaan")}{isRegional(doc.brief.lang) && <span className="text-haldi text-[0.8em]" lang={doc.brief.lang}> ({REGIONAL[doc.brief.lang].native})</span>}</h1>
+          <Link href="/" className="text-chai no-underline min-h-[44px] min-w-[44px] flex items-center justify-center" aria-label={en ? "Back to home" : "Home pe wapas"}>
+            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 3 2 12h3v8h6v-5h2v5h6v-8h3z" /></svg>
+          </Link>
+          <h1 className="m-0 font-display text-[clamp(18px,4.6vw,24px)] truncate flex-1 min-w-0" style={{ viewTransitionName: `title-${id}` }}>{doc.brief.name || (en ? "New video" : "Naya video")}{isRegional(doc.brief.lang) && <span className="text-haldi text-[0.8em]" lang={doc.brief.lang}> ({REGIONAL[doc.brief.lang].native})</span>}</h1>
           {/* on a short screen the four steps move up into this row, which gives the work 52 px back */}
-          <Steps compact at={at} made={made} en={en} go={setAt} onLocked={() => toast(en ? "First fill the chit and press Make" : "Pehle parchi bharo aur Banao dabao")} />
-          <button className={`min-h-[44px] px-2 border-2 border-chai text-[14px] leading-tight font-bold max-w-[42vw] shrink-0 ${sign.c}`} onClick={() => { if (sync === "failed") useStudio.getState().flush(); else setBahi(true); }} aria-label={`${sign.t}. ${en ? "Open the history ledger" : "Bahi kholo"}`}>
+          <Steps compact at={at} made={made} en={en} go={setAt} />
+          <button className={`min-h-[44px] px-2 border-2 border-chai text-[14px] leading-tight font-bold max-w-[42vw] shrink-0 ${sign.c}`} onClick={() => { if (sync === "failed") useStudio.getState().flush(); else setBahi(true); }} aria-label={`${sign.t}. ${en ? "Open undo history" : "Undo history kholo"}`}>
             <span className="sign-long">{sign.t}</span><span className="sign-short" aria-hidden>{sign.s}</span>
           </button>
         </div>
-        <Steps at={at} made={made} en={en} go={setAt} onLocked={() => toast(en ? "First fill the chit and press Make" : "Pehle parchi bharo aur Banao dabao")} />
+        <Steps at={at} made={made} en={en} go={setAt} />
+        {retryAt && (
+          <p className="m-0 px-3 py-2 bg-[#FFE3A3] text-kohl text-[15px] font-bold" role="status">
+            {en ? `We couldn't save to the server yet. Your video is safe on this phone. Trying again in ${waitS} seconds.` : `Server pe abhi save nahi hua. Aapka video is phone pe surakshit hai. ${waitS} second mein phir try karenge.`}
+          </p>
+        )}
       </header>
 
       <AnimatePresence mode="wait" initial={false}>
@@ -192,27 +224,29 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
 
       {bahi && <Bahi onClose={() => setBahi(false)} />}
       {palette && <Palette onClose={() => setPalette(false)} made={made} go={(a) => setAt(a)} openBahi={() => setBahi(true)} />}
-      {conflict && <ConflictSheet mine={conflict.mine} theirs={conflict.theirs} onPick={(k) => { useStudio.getState().resolveConflict(k); toast(k === "mine" ? "Yahan wala rakha" : "Server wala rakha"); }} />}
+      {conflict && <ConflictSheet mine={conflict.mine} theirs={conflict.theirs} onPick={(k) => { useStudio.getState().resolveConflict(k); toast(k === "mine" ? (en ? "Kept this phone's version" : "Is phone wala rakha") : (en ? "Kept the saved version" : "Saved wala rakha")); }} />}
       {lostSheet}
     </div>
   );
 }
 
-/** The four numbered steps. Full: a row of tabs under the title. Compact (short screens only): inside the title row. */
-function Steps({ compact, at, made, en, go, onLocked }: { compact?: boolean; at: At; made: boolean; en: boolean; go: (a: At) => void; onLocked: () => void }) {
+/** The four numbered steps. Full: a row of tabs under the title. Compact (short screens only): inside the title row.
+ *  Before the video is made, the later steps are greyed out and say why, instead of a toast after a tap. */
+function Steps({ compact, at, made, en, go }: { compact?: boolean; at: At; made: boolean; en: boolean; go: (a: At) => void }) {
   return (
     <nav className={compact ? "steps-compact" : "steps-full grid grid-cols-4"} aria-label={en ? "Steps" : "Kadam"}>
       {PLACES.map((p, i) => {
         const locked = i > 0 && !made;
         const here = at === p.at;
         return (
-          <button key={p.at} aria-current={here ? "step" : undefined} aria-disabled={locked || undefined}
-            onClick={() => { if (locked) { onLocked(); return; } go(p.at); }}
+          <button key={p.at} aria-current={here ? "step" : undefined} disabled={locked}
+            title={locked ? (en ? "Fill in your shop details and press Make video first" : "Pehle details bhariye aur Video banao dabaiye") : undefined}
+            onClick={() => go(p.at)}
             className={compact
               ? `min-h-[44px] min-w-[44px] px-2 border-2 border-dusk cursor-pointer flex items-baseline justify-center gap-1 leading-none ${here ? "bg-haldi text-kohl" : locked ? "bg-kohl text-chai/45" : "bg-kohl text-chai"}`
               : `min-h-[52px] min-w-0 px-1 py-1 border-0 border-r-2 last:border-r-0 border-dusk cursor-pointer flex flex-col items-center justify-center leading-tight ${here ? "bg-haldi text-kohl" : locked ? "bg-kohl text-chai/45" : "bg-kohl text-chai"}`}>
-            <span className="flex items-baseline gap-1"><span className="step-n">{i + 1}</span><span className="font-bold text-[15px] step-verb">{en ? p.en : p.verb}</span></span>
-            {!compact && <span className={`text-[11px] ${here ? "text-kohl/80" : "opacity-70"}`}>{en ? p.placeEn : p.place}</span>}
+            <span className="flex items-baseline gap-1"><span className="step-n">{i + 1}</span><span className="font-bold text-[15px] step-verb">{en ? p.en : p.hi}</span></span>
+            {!compact && locked && i === 1 && <span className="text-[13px] text-chai/80">{en ? "After Make video" : "Video banne ke baad"}</span>}
           </button>
         );
       })}
@@ -225,35 +259,38 @@ function NotYet({ en, onOpenParchi }: { en: boolean; onOpenParchi: () => void })
   return (
     <div className="rangoli min-h-[70svh] grid place-items-center p-6 text-center">
       <div className="bg-kohl text-chai p-4 border-2 border-chai max-w-[360px]">
-        <p className="m-0 mb-3">{en ? "Nothing to show here yet. Fill the chit and press Make first." : "Yahan abhi kuch nahi. Pehle parchi bharo aur Banao dabao."}</p>
-        <button className="tin-btn" onClick={onOpenParchi}>{en ? "1. Fill the chit" : "1. Parchi bharo"}</button>
+        <p className="m-0 mb-3">{en ? "Nothing here yet. Fill in your shop details and press Make video first." : "Yahan abhi kuch nahi. Pehle details bhariye aur Video banao dabaiye."}</p>
+        <button className="tin-btn" onClick={onOpenParchi}>{en ? "1. Details" : "1. Details"}</button>
       </div>
     </div>
   );
 }
 
-/** Munim ji's Bahi: a ledger of named edits; tap a line to jump there. */
+/** Undo history: every named edit; tap one to go back to it. */
 function Bahi({ onClose }: { onClose: () => void }) {
+  const { lang } = useShell();
+  const en = lang === "en";
   const past = useStudio((s) => s.past);
   const future = useStudio((s) => s.future);
   const sync = useStudio((s) => s.sync);
   return (
     <div className="fixed inset-0 z-50 bg-kohl/60" onClick={onClose}>
-      <div role="dialog" aria-label="Munim ji ki Bahi" onClick={(e) => e.stopPropagation()}
-        className="absolute inset-x-0 bottom-0 max-h-[70svh] overflow-y-auto bg-[#8f1d1d] border-t-4 border-kohl p-3">
-        <div className="paper-lines border-2 border-kohl p-3 text-kohl">
-          <div className="flex items-center justify-between mb-2"><h2 className="m-0 font-display text-[24px]">Munim ji ki Bahi</h2><button className="tin-btn chai" onClick={onClose}>Band</button></div>
-          {past.length === 0 && <p className="m-0">Abhi koi likhawat nahi.</p>}
+      <div role="dialog" aria-label={en ? "Undo history" : "Undo history"} onClick={(e) => e.stopPropagation()}
+        className="absolute inset-x-0 bottom-0 max-h-[70svh] overflow-y-auto bg-chai rounded-t-2xl p-3">
+        <div className="p-2 text-kohl">
+          <div className="flex items-center justify-between mb-2"><h2 className="m-0 font-display text-[24px]">{en ? "Undo history" : "Undo history"}</h2><button className="tin-btn chai" onClick={onClose}>{en ? "Close" : "Band karo"}</button></div>
+          <p className="m-0 mb-2 text-[15px]">{en ? "Tap a step to go back to it." : "Kisi step pe tap karke wahan wapas jaiye."}</p>
+          {past.length === 0 && <p className="m-0">{en ? "No changes yet." : "Abhi koi badlaav nahi."}</p>}
           <ol className="m-0 p-0 list-none">
             {past.map((e, i) => (
               <li key={i} className="flex items-center gap-2 border-b border-[rgba(0,112,122,.25)]">
                 <button className="flex-1 min-h-[44px] text-left bg-transparent border-0 cursor-pointer" onClick={() => { useStudio.getState().jump(i); onClose(); }}>
                   <span className="mono text-[13px] mr-2">{String(i + 1).padStart(3, "0")}</span>{e.label}
                 </button>
-                {e.confirmed ? <span className="text-tota font-bold" aria-label="Server ne maan liya">✓</span> : e.failed ? <button className="chip text-mirchi" onClick={() => useStudio.getState().flush()}>Phir bhejo</button> : <span className="text-[13px]">{sync === "sending" ? "..." : "phone pe"}</span>}
+                {e.confirmed ? <span className="text-[13px] font-bold text-[#1F6B3A]">{en ? "Saved" : "Saved"}</span> : e.failed ? <button className="chip text-mirchi" onClick={() => useStudio.getState().flush()}>{en ? "Retry" : "Phir try karo"}</button> : <span className="text-[13px]">{sync === "sending" ? (en ? "Saving…" : "Saving…") : (en ? "On this phone" : "Is phone pe")}</span>}
               </li>
             ))}
-            <li className="min-h-[44px] flex items-center font-bold">Abhi yahan</li>
+            <li className="min-h-[44px] flex items-center font-bold">{en ? "You are here" : "Aap yahan hain"}</li>
             {future.map((e, i) => <li key={"f" + i} className="min-h-[36px] flex items-center opacity-50 line-through">{e.label}</li>)}
           </ol>
         </div>
@@ -265,10 +302,10 @@ function Bahi({ onClose }: { onClose: () => void }) {
 function ConflictSheet({ mine, theirs, onPick }: { mine: Doc; theirs: Doc; onPick: (k: "mine" | "theirs") => void }) {
   return (
     <div className="fixed inset-0 z-50 bg-kohl/70">
-      <div role="dialog" aria-label="Do version" className="absolute inset-x-0 bottom-0 bg-chai text-kohl border-t-4 border-kohl p-4">
-        <p className="m-0 mb-3 font-bold">Isi scene ko do jagah badla gaya. Kaunsa rakhein?</p>
+      <div role="dialog" aria-label="Two versions" className="absolute inset-x-0 bottom-0 bg-chai text-kohl border-t-4 border-kohl p-4">
+        <p className="m-0 mb-3 font-bold">This video was changed in two places. Which one do you want to keep?</p>
         <div className="grid grid-cols-2 gap-3">
-          {([["mine", mine, "Yahan wala rakho"], ["theirs", theirs, "Server wala rakho"]] as const).map(([k, d, l]) => (
+          {([["mine", mine, "Keep this phone's version"], ["theirs", theirs, "Keep the saved version"]] as const).map(([k, d, l]) => (
             <div key={k} className="flex flex-col gap-2">
               <div className="border-2 border-kohl"><DocCanvas doc={d} t={coverTime(d)} detail={0} /></div>
               <button className="tin-btn" onClick={() => onPick(k)}>{l}</button>
@@ -289,35 +326,35 @@ function Palette({ onClose, go, openBahi, made }: { onClose: () => void; go: (a:
   const [hi, setHi] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => { inputRef.current?.focus(); }, []);
-  const styles = STYLE_ORDER.map((st): Cmd => ({ id: "style-" + st, hi: `Rang: ${STYLES[st].label}`, en: `Style: ${STYLES[st].label}`, needsScenes: true, run: () => { loadStyleFonts(st).then(() => commit(`Rang badla: ${STYLES[st].label}`, (d) => ({ ...d, style: st }))); } }));
-  const aspects = (["9:16", "1:1", "16:9"] as const).map((a): Cmd => ({ id: "aspect-" + a, hi: `Naap ${a}`, en: `Aspect ${a}`, run: () => commit(`Naap ${a}`, (d) => ({ ...d, aspect: a })) }));
+  const styles = STYLE_ORDER.map((st): Cmd => ({ id: "style-" + st, hi: `Design: ${STYLES[st].label}`, en: `Design: ${STYLES[st].label}`, needsScenes: true, run: () => { loadStyleFonts(st).then(() => commit(`Design: ${STYLES[st].label}`, (d) => ({ ...d, style: st }))); } }));
+  const aspects = (["9:16", "1:1", "16:9"] as const).map((a): Cmd => ({ id: "aspect-" + a, hi: `Video size ${a}`, en: `Video size ${a}`, run: () => commit(`Video size ${a}`, (d) => ({ ...d, aspect: a })) }));
   const all: Cmd[] = [
-    { id: "parchi", hi: "1. Likho: parchi kholo", en: "1. Write: open the brief", run: () => go("parchi") },
-    { id: "board", hi: "2. Dekho: deewar pe scenes", en: "2. Review: scenes on the wall", needsScenes: true, run: () => go("board") },
-    { id: "booth", hi: "3. Sajao: tambu mein edit", en: "3. Edit: open the booth", needsScenes: true, run: () => go("booth") },
-    { id: "press", hi: "4. Bhejo: video ya link", en: "4. Send: file or link", needsScenes: true, run: () => go("press") },
-    { id: "shuffle", hi: "Phir se phento (naya take)", en: "Shuffle again (new take)", needsScenes: true, run: () => commit("Naya take", (d) => reshuffle(d)) },
+    { id: "parchi", hi: "1. Details", en: "1. Details", run: () => go("parchi") },
+    { id: "board", hi: "2. Scenes", en: "2. Scenes", needsScenes: true, run: () => go("board") },
+    { id: "booth", hi: "3. Preview", en: "3. Preview", needsScenes: true, run: () => go("booth") },
+    { id: "press", hi: "4. Download & share", en: "4. Download & share", needsScenes: true, run: () => go("press") },
+    { id: "shuffle", hi: "Doosra design try karo", en: "Try another design", needsScenes: true, run: () => commit("Another design", (d) => reshuffle(d)) },
     { id: "play", hi: "Chalao / roko", en: "Play / pause", needsScenes: true, run: () => { go("booth"); setTimeout(() => window.dispatchEvent(new Event("dh-play")), 350); } },
-    { id: "undo", hi: "Wapas (undo)", en: "Undo", run: () => useStudio.getState().undo() },
-    { id: "redo", hi: "Aage (redo)", en: "Redo", run: () => useStudio.getState().redo() },
-    { id: "bahi", hi: "Bahi: saari likhawat", en: "History ledger", run: openBahi },
+    { id: "undo", hi: "Undo", en: "Undo", run: () => useStudio.getState().undo() },
+    { id: "redo", hi: "Redo", en: "Redo", run: () => useStudio.getState().redo() },
+    { id: "bahi", hi: "Undo history", en: "Undo history", run: openBahi },
     ...styles, ...aspects,
-    { id: "calm", hi: calm ? "Shaant mode band" : "Shaant mode chalu", en: calm ? "Calm mode off" : "Calm mode on", run: () => setCalm(!calm) },
-    { id: "lang", hi: "English mein dikhao", en: "Show in Hinglish", run: () => setLang(lang === "en" ? "hi-Latn" : "en") },
-    { id: "home", hi: "Gali mein wapas", en: "Back to the lane", run: () => { location.href = "/"; } },
+    { id: "calm", hi: calm ? "Kam motion band" : "Kam motion", en: calm ? "Reduce motion: off" : "Reduce motion", run: () => setCalm(!calm) },
+    { id: "lang", hi: "English", en: "हिंदी (Hinglish)", run: () => setLang(lang === "en" ? "hi-Latn" : "en") },
+    { id: "home", hi: "Home pe wapas", en: "Back to home", run: () => { location.href = "/"; } },
   ];
   const needle = q.trim().toLowerCase();
   const list = all.filter((c) => !needle || c.hi.toLowerCase().includes(needle) || c.en.toLowerCase().includes(needle));
   const pick = (c: Cmd | undefined) => {
     if (!c) return;
-    if (c.needsScenes && !made) { toast(lang === "en" ? "First fill the chit and press Make" : "Pehle parchi bharo aur Banao dabao"); return; }
+    if (c.needsScenes && !made) { toast(lang === "en" ? "Fill in your shop details and press Make video first" : "Pehle details bhariye aur Video banao dabaiye"); return; }
     onClose(); c.run();
   };
   return (
     <div className="fixed inset-0 z-[70] bg-kohl/70 flex items-start justify-center pt-[12vh] px-4" onClick={onClose}>
-      <div role="dialog" aria-label={lang === "en" ? "Commands" : "Hukum"} className="w-full max-w-[520px] bg-chai text-kohl border-4 border-kohl hard-lg" onClick={(e) => e.stopPropagation()}>
-        <input ref={inputRef} value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }} placeholder={lang === "en" ? "Type an action: style, undo, send" : "Kya karna hai? jaise: rang, wapas, bhejo"}
-          aria-label={lang === "en" ? "Search actions" : "Hukum dhoondho"} aria-controls="dh-cmds" aria-activedescendant={list[hi] ? "cmd-" + list[hi].id : undefined}
+      <div role="dialog" aria-label={lang === "en" ? "Actions" : "Actions"} className="w-full max-w-[520px] bg-chai text-kohl border-4 border-kohl hard-lg" onClick={(e) => e.stopPropagation()}>
+        <input ref={inputRef} value={q} onChange={(e) => { setQ(e.target.value); setHi(0); }} placeholder={lang === "en" ? "Type an action: design, undo, share" : "Kya karna hai? jaise: design, undo, share"}
+          aria-label={lang === "en" ? "Search actions" : "Action dhoondho"} aria-controls="dh-cmds" aria-activedescendant={list[hi] ? "cmd-" + list[hi].id : undefined}
           className="w-full min-h-[52px] px-3 text-[17px] bg-[var(--paper)] border-0 border-b-4 border-kohl outline-none"
           onKeyDown={(e) => {
             if (e.key === "Escape") { e.preventDefault(); onClose(); }
