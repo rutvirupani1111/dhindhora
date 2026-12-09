@@ -81,7 +81,13 @@ export function Lane({ demos }: { demos: Demo[] }) {
   /** Copies an example into a draft on this phone, with no server call: it saves like any new video once edited. */
   const copyExample = async (d: Demo) => {
     const id = newProjectId();
-    const doc: Doc = { ...d.doc, brief: { ...d.doc.brief, cta: { ...d.doc.brief.cta, url: "", phone: "" } } };
+    // the example's own phone and link are left behind, and so is the blanked phone line on its contact card
+    const scenes = d.doc.scenes.map((sc) => {
+      if (sc.type !== "end" || sc.text.phone === undefined) return sc;
+      const { phone: _drop, ...text } = sc.text; void _drop;
+      return { ...sc, text, edited: sc.edited.filter((k) => k !== "text.phone"), lock: undefined };
+    });
+    const doc: Doc = { ...d.doc, scenes, brief: { ...d.doc.brief, cta: { ...d.doc.brief.cta, url: "", phone: "" } } };
     await idb.putDoc({ id, doc, version: 0, base: null, dirty: true, updatedAt: Date.now() });
     router.push(`/studio/${id}?at=parchi`);
   };

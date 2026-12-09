@@ -71,7 +71,7 @@ function actions(doc: { brief: { cta: { phone?: string; address?: string; url?: 
   const out: string[] = [];
   const ext = ' rel="noopener noreferrer" target="_blank"';
   const a = (cls: string, href: string, rel: string, icon: string, label: string, explain: string) =>
-    `<a class="act ${cls}" href="${href}"${demo ? ` data-explain="${escHtml(explain)}"` : rel}>${icon}<span>${label}</span></a>`;
+    `<a class="act ${cls}" href="${demo ? "#" : href}"${demo ? ` data-explain="${escHtml(explain)}"` : rel}>${icon}<span>${label}</span></a>`;
   const phone = normalizePhone(c.phone);
   if (phone.length >= 8) {
     out.push(a("call", `tel:+${phone}`, "", SVG.call, t.call, t.exCall));
