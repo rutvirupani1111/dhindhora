@@ -16,7 +16,10 @@ export async function GET(_: Request, { params }: P) {
        from projects where id = $1 and owner_id = $2 and deleted_at is null`,
     [id, a.id],
   );
-  return r[0] ? json(r[0]) : notFound();
+  if (r[0]) return json(r[0]);
+  // say whether the shop exists at all (never whose it is), so the studio can tell "not saved yet" from "not yours"
+  const other = await db.query("select 1 from projects where id = $1 and deleted_at is null", [id]);
+  return other[0] ? json({ error: "not_yours" }, 403) : notFound();
 }
 
 /** Optimistic concurrency: writes only when baseVersion matches, else 409 with the server doc for a 3-way merge. */

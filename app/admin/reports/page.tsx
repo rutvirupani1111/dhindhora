@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { AdminActions, AdminKey, AppealActions } from "./actions";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Reports", robots: { index: false } };
 
 const REASON: Record<string, string> = { impersonation: "Kisi aur ki dukaan ban ke", misleading: "Jhootha offer", offensive: "Gandi baat", spam: "Spam", other: "Kuch aur" };
 

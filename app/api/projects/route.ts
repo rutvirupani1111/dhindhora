@@ -10,6 +10,8 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const deleted = url.searchParams.get("deleted") === "1";
   const cursor = url.searchParams.get("cursor");
+  // a cursor is the updated_at of the last row seen; anything else is a bad request, not a server error
+  if (cursor !== null && (!/^\d{4}-\d{2}-\d{2}T[0-9:.]+(Z|[+-]\d{2}:?\d{2})?$/.test(cursor) || Number.isNaN(Date.parse(cursor)))) return bad("bad_cursor");
   const rows = await db.query(
     `select id, title, style, aspect, length_sec, status, visibility, version, published_version, updated_at, deleted_at,
             doc->'scenes'->0 as cover_scene, doc->'brief'->'colors' as colors, doc->'brief'->'name' as name, doc->>'seed' as seed
@@ -39,7 +41,7 @@ export async function POST(req: Request) {
   const actor = g.actor;
   const rl = await rateLimit("write:" + actor.id, 60, 60); if (rl) return rl;
   const [{ n }] = await db.query<{ n: number }>("select count(*)::int as n from projects where owner_id = $1 and deleted_at is null", [actor.id]);
-  if (n >= LIMITS[actor.kind]) return json({ error: "limit", message: actor.kind === "guest" ? "10 dukaan ho gayi. Account bana lo, 100 tak bana sakte ho." : "100 dukaan ki hadd" }, 403);
+  if (n >= LIMITS[actor.kind]) return json({ error: "limit", message: actor.kind === "guest" ? "You have 10 videos, the most without an account. Create a free account to make up to 100." : "You have 100 videos, the most one account can keep." }, 403);
   const m = rowMeta(p.data.doc);
   try {
     const r = await db.query<{ version: number }>(

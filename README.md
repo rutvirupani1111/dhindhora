@@ -75,7 +75,6 @@ Everything runs on free tiers: Vercel Hobby, Neon Free (0.5 GB) and GitHub. No c
    | `IP_HASH_SALT` | A long random string; IPs are only ever stored hashed with it |
    | `CRON_SECRET` | A long random string; Vercel Cron sends it to `/api/cron/sweep` |
    | `ADMIN_TOKEN` | Optional. A key of 16+ characters that opens the review desk at `/admin/reports` |
-   | `ADMIN_EMAILS` | Optional. Comma-separated member emails that open the review desk after signing in |
    | `GEMINI_API_KEY` | Optional. A free Google AI Studio key (aistudio.google.com, no card). Switches on Bol ke bharo and Apni bhasha mein; both stay hidden without it |
    | `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | Optional. Default `gemini-3.5-flash-lite`, then `gemini-3.6-flash` |
    | `AI_DAILY_CAP` | Optional. Voice fills and translations for the whole site per day (default 400), so one day cannot use up the free quota |

@@ -30,14 +30,18 @@ export function ipKey(req: Request) {
 export async function actorOrGuest(req: Request): Promise<{ ok: true; actor: Actor } | { ok: false; res: Response }> {
   const a = await getActor();
   if (a) return { ok: true, actor: a };
-  const rl = await rateLimit("guest:ip:" + ipKey(req), 5, 3600);
+  // many phones on one mobile network share one IP address (carrier NAT), so the cap is generous: it stops a script,
+  // not a busy town
+  const rl = await rateLimit("guest:ip:" + ipKey(req), GUEST_PER_IP_HOUR, 3600);
   if (rl) return { ok: false, res: rl };
   return { ok: true, actor: await mintGuest() };
 }
 
+export const GUEST_PER_IP_HOUR = 60;
+
 /** True when a write failed on a CHECK constraint, which here only ever means the doc was too big. */
 export const isCheckViolation = (e: unknown) => (e as { code?: string })?.code === "23514";
-export const tooBig = () => json({ error: "doc_too_big", message: "Video bahut lambi likhawat wali ho gayi. Kuch text chhota karo." }, 413);
+export const tooBig = () => json({ error: "doc_too_big", message: "This video has too much text. Please shorten some of it." }, 413);
 
 /** Postgres token bucket, one atomic upsert per check. Returns a 429 response when over the limit. */
 export async function rateLimit(key: string, cap: number, perSeconds: number) {
@@ -55,7 +59,7 @@ export async function rateLimit(key: string, cap: number, perSeconds: number) {
     const retry = Math.ceil(-tokens / refill);
     // give the token back so a denied request does not dig the hole deeper
     await db.query("update rate_buckets set tokens = tokens + 1 where key = $1", [key]);
-    return json({ error: "rate_limited", message: "Thoda ruko, phir try karo" }, 429, { "Retry-After": String(retry) });
+    return json({ error: "rate_limited", message: `Too many tries. Please wait ${retry} seconds.`, retryAfter: retry }, 429, { "Retry-After": String(retry) });
   }
   return null;
 }

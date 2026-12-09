@@ -94,6 +94,10 @@ function clean(a: Fill, said: string, today: string): Fill {
   const op = num(a.offer?.oldPrice), np = num(a.offer?.newPrice);
   if (op !== undefined && grounded(op)) offer.oldPrice = op;
   if (np !== undefined && grounded(np)) offer.newPrice = np;
+  // an offer is a lower price: a pair that went up (or did not move) is dropped, never drawn struck out
+  if (offer.oldPrice !== undefined && offer.newPrice !== undefined && !(offer.newPrice < offer.oldPrice && offer.oldPrice <= 1e8)) {
+    delete offer.oldPrice; delete offer.newPrice;
+  }
   // an end date must be a real day from today to a year out; "Sunday tak" said on a Sunday is today
   const end = typeof a.offer?.endsOn === "string" ? a.offer.endsOn.trim() : "";
   if (/^\d{4}-\d{2}-\d{2}$/.test(end) && !Number.isNaN(Date.parse(end + "T00:00:00Z")) && end >= today && Date.parse(end) - Date.parse(today) <= 366 * 86400000) offer.endsOn = end;

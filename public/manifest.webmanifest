@@ -1,10 +1,14 @@
 {
-  "name": "Dhindhora",
+  "name": "Dhindhora: free promo videos for your shop",
   "short_name": "Dhindhora",
-  "description": "Apni dukaan ka dhindhora peeto",
+  "description": "Make a free promo video for your shop, for WhatsApp Status, with a link customers can call or WhatsApp you from.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#2B1E2F",
   "theme_color": "#2B1E2F",
-  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
 }

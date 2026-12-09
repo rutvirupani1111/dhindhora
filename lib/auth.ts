@@ -90,12 +90,16 @@ export async function claimGuest(memberId: string) {
   return moved;
 }
 
-function isAdminEmail(a: Actor | null) {
-  if (!a?.email) return false;
-  return (process.env.ADMIN_EMAILS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).includes(a.email.toLowerCase());
+/**
+ * Sign-up does not verify email addresses yet, so anyone could register an admin's address. Until it does, an email
+ * opens nothing: the review desk needs the ADMIN_TOKEN key.
+ */
+function isAdminEmail(_a: Actor | null) {
+  void _a;
+  return false;
 }
 
-/** The review desk opens for a member listed in ADMIN_EMAILS, or for anyone holding the ADMIN_TOKEN key (12 h cookie). */
+/** The review desk opens for anyone holding the ADMIN_TOKEN key (12 h cookie). */
 export const ADMIN_COOKIE = "dh_admin";
 export async function isAdmin(a: Actor | null) {
   if (isAdminEmail(a)) return true;

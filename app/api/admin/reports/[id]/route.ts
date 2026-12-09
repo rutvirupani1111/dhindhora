@@ -36,7 +36,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   await db.query("update reports set resolved_at = now(), resolution = $2 where project_id = $1 and resolved_at is null", [pid, act]);
   if (act === "kept") await db.query("update projects set hidden_at = null, appealed_at = null where id = $1", [pid]);
   if (act === "hidden") await db.query("update projects set hidden_at = coalesce(hidden_at, now()) where id = $1", [pid]);
-  if (act === "deleted") await db.query("update projects set deleted_at = now() where id = $1", [pid]);
-  revalidatePath(`/v/${pid}`); revalidatePath(`/v/${pid}/data.json`);
+  // removed by a moderator: the link closes, the published copy is dropped, and restore refuses it for good
+  if (act === "deleted") {
+    await db.query(
+      `update projects set deleted_at = coalesce(deleted_at, now()), hidden_at = coalesce(hidden_at, now()), moderated_at = now(),
+              moderation = 'removed', published_doc = null, visibility = 'private' where id = $1`,
+      [pid],
+    );
+  }
+  revalidatePath(`/v/${pid}`); revalidatePath(`/v/${pid}/data.json`); revalidatePath(`/api/og/${pid}`);
   return json({ ok: true });
 }
