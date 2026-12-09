@@ -139,13 +139,15 @@ input[type=range]{flex:1;min-width:60px;height:44px;accent-color:var(--ink)}
 .act.call{background:var(--green)}.act.wa{background:var(--teal)}.act.map,.act.link{background:#fff;color:var(--ink);border:2px solid var(--ink)}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #F07F13;outline-offset:2px}
 .dock{display:none}
-@media (min-width:900px){
+/* a laptop, or any screen wider than it is tall: the video beside the shop card, both fully in view */
+@media (min-width:900px),(min-width:600px) and (orientation:landscape){
 main{flex-direction:row;justify-content:center;align-items:flex-start;gap:40px;padding-top:12px}
 .watch{width:auto;flex:0 1 auto}
 .face,.ctrl{width:min(${maxW},calc((100svh - 190px) * ${aw} / ${ah}),calc(100vw - 480px))}
+.face{min-width:min(100%,160px)}
 .side{width:360px;flex:none}.shop{width:100%}.acts{grid-template-columns:1fr}
 }
-@media (max-width:899px){
+@media (max-width:899px) and (orientation:portrait),(max-width:599px){
 body.docked{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 body.docked .shop .acts{display:none}
 .side{width:100%;display:flex;justify-content:center}
