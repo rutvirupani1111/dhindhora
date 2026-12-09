@@ -1,5 +1,5 @@
-import type { Aspect, Brief, Doc, LayoutLock, Scene, StyleId, TextBlock } from "./core";
-import { DEFAULT_LABELS, RENDERER_VERSION, canonicalJSON, fnv1a, hasDeva, hasIndic, regionalScript } from "./core";
+import type { Aspect, Box, Brief, Doc, LayoutLock, Scene, StyleId, TextBlock } from "./core";
+import { LAYOUT_EPOCH, RENDERER_VERSION, canonicalJSON, fnv1a, formatNumber, formatPrice, hasDeva, hasIndic, labelsFor, normalizePhone, regionalScript } from "./core";
 import { FALLBACK, STYLES, scriptFont } from "./styles";
 
 export function dims(a: Aspect): [number, number] {
@@ -31,18 +31,19 @@ export function sceneNumbers(scene: Scene, b: Brief) {
   return scene.source.filter((s) => s.startsWith("numbers.")).map((s) => numberById(b, s)).filter(Boolean) as Brief["numbers"];
 }
 export function scenePoints(scene: Scene, b: Brief) {
-  return scene.source.filter((s) => s.startsWith("points.")).map((s) => pointById(b, s));
+  return scene.source.filter((s) => s.startsWith("points.")).map((s) => pointById(b, s)).filter((t) => t.trim());
 }
 
 /** Text for a key: the hand override if set, else read live from the brief. */
 export function textFor(scene: Scene, b: Brief, key: string): string {
   if (scene.text[key] !== undefined) return scene.text[key];
+  const L = labelsFor(b);
   const pts = scenePoints(scene, b);
   const nums = sceneNumbers(scene, b);
   switch (scene.type) {
     case "shutter": {
       const first = scene.source[0] || "name";
-      if (key === "head") return first === "name" ? b.name : first === "oneLiner" ? b.oneLiner : pts[0] || b.name;
+      if (key === "head") return first === "name" ? b.name : first === "oneLiner" ? b.oneLiner : pointById(b, first) || b.name;
       if (key === "sub") return first === "name" ? b.oneLiner : b.name;
       return "";
     }
@@ -53,10 +54,10 @@ export function textFor(scene: Scene, b: Brief, key: string): string {
       const i = Number(key.slice(3)); return nums[i]?.label ?? "";
     }
     case "phone":
-      return key === "title" ? b.name : key === "line" ? b.oneLiner : key === "cta" ? b.cta.text : "";
-    case "seal": return key === "name" ? b.name : key === "sub" ? b.oneLiner : "";
-    case "price": return key === "tag" ? b.labels?.priceTag || DEFAULT_LABELS.priceTag : key === "head" ? b.name : "";
-    case "countdown": return key === "head" ? b.labels?.countdown || DEFAULT_LABELS.countdown : key === "label" ? b.labels?.daysLeft || DEFAULT_LABELS.daysLeft : "";
+      return key === "title" ? b.name : key === "line" ? b.oneLiner : "";
+    case "seal": return key === "name" ? b.name : "";
+    case "price": return key === "tag" ? L.priceTag : key === "head" ? b.name : "";
+    case "countdown": return key === "head" ? L.countdown : key === "label" ? L.daysLeft : "";
     case "end":
       return key === "cta" ? b.cta.text : key === "name" ? b.name : key === "phone" ? b.cta.phone || "" : key === "address" ? b.cta.address || "" : "";
     case "photo": {
@@ -69,71 +70,22 @@ export function textFor(scene: Scene, b: Brief, key: string): string {
   return "";
 }
 
-export type BlockSpec = { key: string; box: [number, number, number, number]; maxPx: number; kind: "display" | "body"; align: "left" | "center" };
-
-/** The text keys a scene draws and the box each must fit in, before fitting. */
-export function blockSpecs(scene: Scene, b: Brief, aspect: Aspect): BlockSpec[] {
-  const S = safeArea(aspect);
-  const [W] = dims(aspect);
-  const wide = aspect === "16:9";
-  const big = W / 1080;
-  const r = (x: number, y: number, w: number, h: number): [number, number, number, number] => [S.x + S.w * x, S.y + S.h * y, S.w * w, S.h * h];
+export type Kind = "display" | "body" | "num";
+export type BlockSpec = { key: string; kind: Kind };
+/** The words a scene draws that the owner can change, in drawing order. */
+export function blockSpecs(scene: Scene, b: Brief, _aspect?: Aspect): BlockSpec[] {
+  void _aspect;
+  const many = (pre: string, n: number, kind: Kind) => Array.from({ length: Math.max(1, n) }, (_, i) => ({ key: pre + i, kind }));
   switch (scene.type) {
-    case "shutter":
-      return [
-        { key: "head", box: wide ? r(0.05, 0.18, 0.9, 0.46) : r(0.02, 0.2, 0.96, 0.42), maxPx: 190 * big, kind: "display", align: "center" },
-        { key: "sub", box: wide ? r(0.12, 0.68, 0.76, 0.18) : r(0.04, 0.68, 0.92, 0.2), maxPx: 64 * big, kind: "body", align: "center" },
-      ];
-    case "kite": {
-      const n = Math.max(1, scenePoints(scene, b).length);
-      return Array.from({ length: n }, (_, i) =>
-        wide
-          ? { key: "p" + i, box: r(0.03 + i * 0.33, 0.38, 0.27, 0.3), maxPx: 58, kind: "body" as const, align: "center" as const }
-          : { key: "p" + i, box: r(0.18, 0.06 + i * 0.32, 0.64, 0.17), maxPx: 64 * big, kind: "body" as const, align: "center" as const });
-    }
-    case "magazine": {
-      const n = Math.max(1, scenePoints(scene, b).length);
-      return Array.from({ length: n }, (_, i) => ({ key: "p" + i, box: wide ? r(0.32, 0.36, 0.36, 0.34) : r(0.14, 0.4, 0.72, 0.3), maxPx: 78 * big, kind: "display" as const, align: "center" as const }));
-    }
-    case "meter": case "ladoo": {
-      const n = Math.max(1, sceneNumbers(scene, b).length);
-      if (scene.type === "meter" && n >= 3) {
-        return Array.from({ length: n }, (_, i) => {
-          const cx = i % 2, cy = Math.floor(i / 2);
-          return { key: "lab" + i, box: r(0.03 + cx * 0.5, 0.33 + cy * 0.42, 0.44, 0.08), maxPx: 46 * big, kind: "body" as const, align: "center" as const };
-        });
-      }
-      if (scene.type === "ladoo") {
-        return Array.from({ length: n }, (_, i) => ({ key: "lab" + i, box: r(i / n + 0.01, 0.9, 1 / n - 0.02, 0.08), maxPx: 40 * big, kind: "body" as const, align: "center" as const }));
-      }
-      return Array.from({ length: n }, (_, i) => ({ key: "lab" + i, box: r(0.05, 0.36 + i * 0.4, 0.9, 0.08), maxPx: 56 * big, kind: "body" as const, align: "center" as const }));
-    }
-    case "phone":
-      return [
-        { key: "title", box: wide ? r(0.05, 0.2, 0.42, 0.3) : r(0.05, 0.0, 0.9, 0.14), maxPx: 110 * big, kind: "display", align: wide ? "left" : "center" },
-        { key: "line", box: wide ? r(0.05, 0.54, 0.42, 0.26) : r(0.05, 0.86, 0.9, 0.12), maxPx: 54 * big, kind: "body", align: wide ? "left" : "center" },
-      ];
-    case "seal":
-      return [{ key: "name", box: r(0.06, 0.74, 0.88, 0.16), maxPx: 110 * big, kind: "display", align: "center" }];
-    case "price":
-      return [
-        { key: "head", box: r(0.05, 0.0, 0.9, 0.16), maxPx: 90 * big, kind: "display", align: "center" },
-        { key: "tag", box: r(0.2, 0.5, 0.6, 0.08), maxPx: 54 * big, kind: "body", align: "center" },
-      ];
-    case "countdown":
-      return [
-        { key: "head", box: r(0.05, 0.04, 0.9, 0.2), maxPx: 96 * big, kind: "display", align: "center" },
-        { key: "label", box: r(0.1, 0.74, 0.8, 0.1), maxPx: 70 * big, kind: "body", align: "center" },
-      ];
-    case "end":
-      return [
-        { key: "name", box: wide ? r(0.04, 0.08, 0.56, 0.2) : r(0.04, 0.02, 0.92, 0.13), maxPx: 96 * big, kind: "display", align: wide ? "left" : "center" },
-        { key: "cta", box: wide ? r(0.04, 0.32, 0.56, 0.3) : r(0.04, 0.18, 0.92, 0.2), maxPx: 120 * big, kind: "display", align: wide ? "left" : "center" },
-        { key: "phone", box: wide ? r(0.04, 0.68, 0.56, 0.1) : r(0.04, 0.42, 0.92, 0.07), maxPx: 64 * big, kind: "body", align: wide ? "left" : "center" },
-        { key: "address", box: wide ? r(0.04, 0.8, 0.56, 0.14) : r(0.04, 0.5, 0.92, 0.1), maxPx: 44 * big, kind: "body", align: wide ? "left" : "center" },
-      ];
-    case "photo":
-      return [{ key: "cap", box: wide ? r(0.6, 0.3, 0.38, 0.4) : aspect === "1:1" ? r(0.04, 0.82, 0.92, 0.16) : r(0.04, 0.8, 0.92, 0.17), maxPx: (wide ? 84 : 90) * big, kind: "display", align: "center" }];
+    case "shutter": return [{ key: "head", kind: (scene.source[0] || "name") === "name" ? "display" : "body" }, { key: "sub", kind: "body" }];
+    case "kite": case "magazine": return many("p", scenePoints(scene, b).length, "body");
+    case "meter": case "ladoo": return many("lab", sceneNumbers(scene, b).length, "body");
+    case "phone": return [{ key: "title", kind: "display" }, { key: "line", kind: "body" }];
+    case "seal": return [{ key: "name", kind: "display" }];
+    case "price": return [{ key: "head", kind: "display" }, { key: "tag", kind: "body" }];
+    case "countdown": return [{ key: "head", kind: "body" }, { key: "label", kind: "body" }];
+    case "end": return [{ key: "name", kind: "display" }, { key: "cta", kind: "body" }, { key: "phone", kind: "body" }, { key: "address", kind: "body" }];
+    case "photo": return [{ key: "cap", kind: "body" }];
   }
 }
 
@@ -153,144 +105,524 @@ export const defaultMeasure: Measure = (font, text) => {
 export function fontString(px: number, family: string, weight: number) {
   return `${weight} ${Math.round(px)}px '${family}',${FALLBACK},sans-serif`;
 }
-export function blockFont(styleId: StyleId, kind: "display" | "body", text: string) {
+/**
+ * The family a line is drawn in. Display faces are for the shop's name; everything people must read quickly (offers,
+ * calls to action, labels) is in the style's body face. A long name in an all-caps display face reads as a wall of
+ * capitals, so it falls back to the body face too.
+ */
+export function blockFont(styleId: StyleId, kind: Kind, text: string): { family: string; weight: number; display: boolean } {
   const f = STYLES[styleId].fonts;
-  // a line in Gujarati, Tamil and the rest takes that script's sibling of the style's family; digits and Latin
-  // letters in it fall through to Baloo 2, which every style already has
+  if (kind === "num") return { family: "Rozha One", weight: 400, display: true };
+  // a line in Gujarati, Tamil and the rest takes that script's sibling of the style's family
   const sc = regionalScript(text);
-  const own = sc && scriptFont(styleId, kind, sc);
-  if (own) return own;
-  if (kind === "display") return hasDeva(text) ? { family: f.deva, weight: f.devaWeight } : { family: f.display, weight: f.displayWeight };
-  return { family: f.body, weight: 700 };
+  const own = sc && scriptFont(styleId, kind === "display" ? "display" : "body", sc);
+  if (own) return { ...own, display: false };
+  if (kind === "display") {
+    if (hasDeva(text)) return { family: f.deva, weight: f.devaWeight, display: true };
+    if (styleId === "kirana" && text.length > 18) return { family: f.body, weight: 700, display: false };
+    return { family: f.display, weight: f.displayWeight, display: true };
+  }
+  return { family: f.body, weight: 700, display: false };
 }
 
-type Seg = { s: string; word: boolean };
-function segWords(text: string, lang: string): Seg[] {
-  const Sg = (Intl as any).Segmenter;
-  const raw: string[] = Sg
-    ? Array.from(new Sg(lang, { granularity: "word" }).segment(text) as Iterable<any>).map((x: any) => x.segment as string)
-    : text.split(/(\s+)/).filter(Boolean);
-  // segments with no space between them ("20" + "%", "offer" + ",") are one token: punctuation never starts a line
-  const out: Seg[] = [];
-  for (const s of raw) {
-    const space = /^\s+$/.test(s);
-    const prev = out[out.length - 1];
-    if (!space && prev && prev.word) { prev.s += s; continue; }
-    out.push({ s, word: !space });
-  }
-  return out;
-}
+export const LINE_H = 1.18;
+/** Devanagari's matras and the southern scripts' tall stacks need more room between lines than Latin. */
+export const padFor = (text: string) => (hasDeva(text) ? 1.12 : hasIndic(text) ? 1.16 : 1);
 export function graphemes(text: string): string[] {
   const Sg = (Intl as any).Segmenter;
   if (Sg) return Array.from(new Sg(undefined, { granularity: "grapheme" }).segment(text) as Iterable<any>).map((x: any) => x.segment);
   return Array.from(text);
 }
-
-/** Greedy wrap at Intl.Segmenter word boundaries; a single over-long word breaks at grapheme clusters only. */
-export function wrap(text: string, font: string, maxW: number, measure: Measure, lang = "hi"): string[] {
-  const lines: string[] = [];
-  for (const para of text.split("\n")) {
-    let line = "";
-    for (const seg of segWords(para, lang)) {
-      const cand = line + seg.s;
-      if (measure(font, cand.trimEnd()).w <= maxW || !line.trim()) {
-        if (!line.trim() && measure(font, seg.s.trim()).w > maxW) {
-          let chunk = line;
-          for (const g of graphemes(seg.s)) {
-            if (measure(font, chunk + g).w > maxW && chunk.trim()) { lines.push(chunk.trimEnd()); chunk = ""; }
-            chunk += g;
-          }
-          line = chunk;
-        } else line = cand;
-      } else {
-        lines.push(line.trimEnd());
-        line = seg.s.trimStart();
-        if (measure(font, line).w > maxW) {
-          let chunk = "";
-          for (const g of graphemes(line)) {
-            if (measure(font, chunk + g).w > maxW && chunk) { lines.push(chunk); chunk = ""; }
-            chunk += g;
-          }
-          line = chunk;
-        }
-      }
-    }
-    lines.push(line.trimEnd());
-  }
-  return lines.filter((l, i) => l.length || i === 0);
+/** The space drawn between two words. Display faces get at least 0.3 em, so no two words ever run together. */
+export function wordGap(font: string, px: number, display: boolean, measure: Measure) {
+  const sp = measure(font, " ").w || px * 0.25;
+  return display ? Math.max(sp, px * 0.3) : sp;
+}
+export function lineWidth(line: string, font: string, gap: number, measure: Measure) {
+  const words = line.split(" ").filter(Boolean);
+  return words.reduce((a, w) => a + measure(font, w).w, 0) + gap * Math.max(0, words.length - 1);
 }
 
-export const LINE_H = 1.18;
-/** Shrinks from the style size to 60% in 2px steps until lines fit, then wraps. */
-export function fitBlock(text: string, spec: BlockSpec, styleId: StyleId, measure: Measure): TextBlock {
-  const { family, weight } = blockFont(styleId, spec.kind, text);
-  const [, , w, h] = spec.box;
-  const min = Math.floor(spec.maxPx * 0.6);
-  let px = Math.floor(spec.maxPx), lines: string[] = [text];
-  for (; px >= min; px -= 2) {
-    const font = fontString(px, family, weight);
-    lines = wrap(text, font, w, measure);
-    // Devanagari's matras and the southern scripts' tall stacks need more room between lines than Latin
-    const pad = hasDeva(text) ? 1.08 : hasIndic(text) ? 1.12 : 1;
-    if (lines.length * px * LINE_H * pad <= h && lines.every((l) => measure(font, l).w <= w)) break;
+/**
+ * Greedy wrap on spaces. Returns split = true when some word is wider than the line: without allowBreak the wrap is
+ * refused (the caller tries a smaller size); with it, the word breaks into hyphenated pieces.
+ */
+export function wrapWords(text: string, font: string, maxW: number, gap: number, measure: Measure, allowBreak: boolean): { lines: string[]; split: boolean } {
+  const lines: string[] = [];
+  let split = false;
+  for (const para of text.split("\n")) {
+    const words = para.split(/\s+/).filter(Boolean);
+    let cur: string[] = [], curW = 0;
+    const flush = () => { if (cur.length) lines.push(cur.join(" ")); cur = []; curW = 0; };
+    for (const w0 of words) {
+      let w = w0, ww = measure(font, w).w;
+      if (ww > maxW) {
+        split = true;
+        if (!allowBreak) return { lines: [], split };
+        flush();
+        const parts: string[][] = [[]];
+        for (const g of graphemes(w)) {
+          const cur = parts[parts.length - 1];
+          if (cur.length && measure(font, cur.join("") + g + "-").w > maxW) parts.push([g]); else cur.push(g);
+        }
+        // never leave one or two letters alone on the last line
+        const last = parts[parts.length - 1], prev = parts[parts.length - 2];
+        while (prev && last.length < 3 && prev.length > 3) last.unshift(prev.pop()!);
+        parts.slice(0, -1).forEach((x) => lines.push(x.join("") + "-"));
+        w = last.join(""); ww = measure(font, w).w;
+      }
+      const add = cur.length ? curW + gap + ww : ww;
+      if (cur.length && add > maxW) { flush(); cur = [w]; curW = ww; }
+      else { cur.push(w); curW = add; }
+    }
+    flush();
   }
-  if (px < min) { px = min; lines = wrap(text, fontString(px, family, weight), w, measure); }
-  return { lines, px, family, weight, box: spec.box, align: spec.align };
+  return { lines, split };
+}
+/** Kept for callers that want plain lines at one size. */
+export function wrap(text: string, font: string, maxW: number, measure: Measure): string[] {
+  return wrapWords(text, font, maxW, measure(font, " ").w, measure, true).lines;
+}
+
+function ellipsize(line: string, font: string, gap: number, maxW: number, measure: Measure) {
+  const words = line.replace(/-$/, "").split(" ");
+  while (words.length > 1 && lineWidth(words.join(" ") + "…", font, gap, measure) > maxW) words.pop();
+  let s = words.join(" ");
+  if (lineWidth(s + "…", font, gap, measure) > maxW) {
+    const g = graphemes(s);
+    while (g.length > 1 && measure(font, g.join("") + "…").w > maxW) g.pop();
+    s = g.join("");
+  }
+  return s + "…";
+}
+
+export type Fitted = { lines: string[]; px: number; family: string; weight: number; gap: number; h: number; w: number; overflow: boolean };
+/**
+ * The largest size from px0 down to floor at which the words wrap into maxW without splitting any word and within
+ * maxLines. Only at the floor may an over-long word break, with a hyphen; if the words still need more lines than
+ * allowed, the last line ends in "…" and overflow is set, so the form can say so. Never returns lines wider than maxW.
+ */
+export function fitText(text: string, kind: Kind, styleId: StyleId, maxW: number, px0: number, floor: number, maxLines: number, measure: Measure): Fitted {
+  const { family, weight, display } = blockFont(styleId, kind, text);
+  const pad = padFor(text);
+  floor = Math.max(8, Math.floor(Math.min(floor, px0)));
+  const done = (lines: string[], px: number, gap: number, overflow: boolean): Fitted => {
+    const font = fontString(px, family, weight);
+    return { lines, px, family, weight, gap, overflow, h: Math.max(1, lines.length) * px * LINE_H * pad, w: Math.max(0, ...lines.map((l) => lineWidth(l, font, gap, measure))) };
+  };
+  for (let px = Math.floor(px0); ; px = Math.max(floor, px - (px > 90 ? 4 : 2))) {
+    const font = fontString(px, family, weight);
+    const gap = wordGap(font, px, display, measure);
+    const r = wrapWords(text, font, maxW, gap, measure, false);
+    if (!r.split && r.lines.length <= maxLines) return done(r.lines, px, gap, false);
+    if (px === floor) break;
+  }
+  const font = fontString(floor, family, weight);
+  const gap = wordGap(font, floor, display, measure);
+  let lines = wrapWords(text, font, maxW, gap, measure, true).lines;
+  let overflow = false;
+  if (lines.length > maxLines) {
+    lines = lines.slice(0, maxLines);
+    lines[maxLines - 1] = ellipsize(lines[maxLines - 1], font, gap, maxW, measure);
+    overflow = true;
+  }
+  return done(lines, floor, gap, overflow);
+}
+
+// ---------- a small layout engine: text and shapes stacked from measured heights ----------
+type Out = { blocks: Record<string, TextBlock>; rects: Record<string, Box> };
+type C = { s: number; cap: number; st: StyleId; measure: Measure; fb: number; fd: number };
+type Part = { h: number; w: number; place: (x: number, y: number, w: number, out: Out, h?: number) => void };
+type Node = (c: C, w: number) => Part;
+
+function text(key: string, t: string, kind: Kind, px: number, o: { maxLines?: number; floor?: number; align?: "left" | "center"; w?: number } = {}): Node | null {
+  if (!t || !t.trim()) return null;
+  return (c, w) => {
+    const bw = o.w ? Math.min(w, o.w) : w;
+    const floor = o.floor ?? (kind === "body" ? c.fb : c.fd);
+    const f = fitText(t, kind, c.st, bw, Math.max(floor, px * c.s), floor, Math.max(1, Math.min(o.maxLines ?? 4, c.cap)), c.measure);
+    return {
+      h: f.h, w: f.w,
+      place: (x, y, W, out, H) => {
+        const ww = Math.min(bw, W), bx = x + (W - ww) / 2, hh = H ?? f.h;
+        out.blocks[key] = { lines: f.lines, px: f.px, family: f.family, weight: f.weight, gap: Math.round(f.gap * 100) / 100, box: [bx, y + (hh - f.h) / 2, ww, f.h], align: o.align || "center", ...(f.overflow ? { overflow: true } : {}) };
+      },
+    };
+  };
+}
+function space(key: string, h: number, o: { w?: number; minH?: number; square?: boolean } = {}): Node {
+  return (c, w) => {
+    // shapes never grow past their designed size; only words (and the room around them) scale up for short text
+    const hh = Math.max(o.minH ?? 0, h * Math.min(1, c.s));
+    const bw = o.square ? hh : Math.min(w, o.w ?? w);
+    return { h: hh, w: bw, place: (x, y, W, out, H) => { out.rects[key] = [x + (W - bw) / 2, y + ((H ?? hh) - hh) / 2, bw, hh]; } };
+  };
+}
+const kept = (ns: (Node | null)[]) => ns.filter(Boolean) as Node[];
+function column(ns: (Node | null)[], gap: number): Node {
+  const nodes = kept(ns);
+  return (c, w) => {
+    const parts = nodes.map((n) => n(c, w));
+    const g = gap * c.s;
+    const h = parts.reduce((a, p) => a + p.h, 0) + g * Math.max(0, parts.length - 1);
+    return {
+      h, w: Math.max(0, ...parts.map((p) => p.w)),
+      place: (x, y, W, out, H) => {
+        let yy = y + ((H ?? h) - h) / 2;
+        for (const p of parts) { p.place(x, yy, W, out); yy += p.h + g; }
+      },
+    };
+  };
+}
+/** A filled shape (card, tag, pill) with its content inside a padding. fit shrinks it to the content's width. */
+function box(key: string, pad: number, inner: Node, o: { w?: number; fit?: boolean; padX?: number } = {}): Node {
+  return (c, w) => {
+    const bw0 = Math.min(w, o.w ?? w);
+    const p = Math.max(10, pad * c.s), px = Math.max(10, (o.padX ?? pad) * c.s);
+    const part = inner(c, bw0 - 2 * px);
+    const bw = o.fit ? Math.min(bw0, part.w + 2 * px) : bw0;
+    const h = part.h + 2 * p;
+    return {
+      h, w: bw,
+      place: (x, y, W, out, H) => {
+        const hh = H ?? h, bx = x + (W - bw) / 2;
+        out.rects[key] = [bx, y, bw, hh];
+        part.place(bx + px, y + p, bw - 2 * px, out, hh - 2 * p);
+      },
+    };
+  };
+}
+/** Cells in a grid, all the same size: the tallest cell sets every row's height. */
+function grid(ns: Node[], cols: number, gap: number): Node {
+  return (c, w) => {
+    const g = gap * Math.min(1.2, c.s);
+    const cw = (w - g * (cols - 1)) / cols;
+    const parts = ns.map((n) => n(c, cw));
+    const ch = Math.max(0, ...parts.map((p) => p.h));
+    const rows = Math.ceil(ns.length / cols);
+    const h = rows * ch + (rows - 1) * g;
+    return {
+      h, w,
+      place: (x, y, W, out, H) => {
+        const y0 = y + ((H ?? h) - h) / 2;
+        parts.forEach((p, i) => {
+          const r = Math.floor(i / cols), k = i % cols;
+          const inRow = Math.min(cols, ns.length - r * cols);
+          const x0 = x + (W - (inRow * cw + (inRow - 1) * g)) / 2;
+          p.place(x0 + k * (cw + g), y0 + r * (ch + g), cw, out, ch);
+        });
+      },
+    };
+  };
+}
+/** An icon beside a text, for list cards. */
+function iconRow(iconKey: string, d: number, t: Node, gap: number): Node {
+  return (c, w) => {
+    const dd = Math.max(44, d * c.s), g = gap * c.s;
+    const part = t(c, w - dd - g);
+    const h = Math.max(dd, part.h);
+    return {
+      h, w,
+      place: (x, y, W, out, H) => {
+        const hh = H ?? h;
+        out.rects[iconKey] = [x, y + (hh - dd) / 2, dd, dd];
+        part.place(x + dd + g, y, W - dd - g, out, hh);
+      },
+    };
+  };
+}
+/** Two columns side by side: left takes frac of the width. */
+function split(left: Node, right: Node, frac: number, gap: number): Node {
+  return (c, w) => {
+    const g = gap * c.s, lw = (w - g) * frac, rw = w - g - lw;
+    const a = left(c, lw), b = right(c, rw);
+    const h = Math.max(a.h, b.h);
+    return { h, w, place: (x, y, _W, out, H) => { const hh = H ?? h; a.place(x, y, lw, out, hh); b.place(x + lw + g, y, rw, out, hh); } };
+  };
+}
+/**
+ * Fits a node tree into a region: the largest scale (1 down to 0.4) at which it is no taller than the region, then
+ * the lines allowed per block step down until it fits. The result is centred in the region.
+ */
+function solve(node: Node, R: Rect, base: Omit<C, "s" | "cap">): Out {
+  let best: Part | null = null;
+  // short words grow (up to 1.5x) until they fill most of the frame, so a two-word title is big, not lost in the middle
+  for (let s = 1.5; s > 1; s -= 0.05) {
+    const p = node({ ...base, s, cap: 99 }, R.w);
+    if (p.h <= R.h * 0.8) { best = p; break; }
+  }
+  for (let s = 1; !best && s >= 0.4 - 1e-9; s -= 0.04) {
+    const p = node({ ...base, s, cap: 99 }, R.w);
+    if (p.h <= R.h) { best = p; break; }
+  }
+  for (let cap = 5; !best && cap >= 1; cap--) {
+    const p = node({ ...base, s: 0.4, cap }, R.w);
+    if (p.h <= R.h || cap === 1) best = p;
+  }
+  const out: Out = { blocks: {}, rects: {} };
+  best!.place(R.x, R.y + Math.max(0, (R.h - best!.h) / 2), R.w, out);
+  return out;
+}
+
+const inset = (r: Rect, fx: number, fy = fx): Rect => ({ x: r.x + r.w * fx, y: r.y + r.h * fy, w: r.w * (1 - 2 * fx), h: r.h * (1 - 2 * fy) });
+
+/** The price as the scene shows it, and the honest discount: rounded down, and none under 5%. */
+export function offerFigures(b: Brief) {
+  const o = b.offer || {};
+  const ok = o.oldPrice != null && o.newPrice != null && o.newPrice < o.oldPrice;
+  const pct = ok ? Math.floor((1 - o.newPrice! / o.oldPrice!) * 100 + 1e-9) : 0;
+  return {
+    oldS: o.oldPrice != null ? formatPrice(o.oldPrice) : "",
+    newS: o.newPrice != null ? formatPrice(o.newPrice) : "",
+    pct: ok && pct >= 5 && (pct < 100 || o.newPrice === 0) ? pct : 0,
+  };
+}
+
+/** The node tree for each scene: where every word and shape goes, sized from the words themselves. */
+function plan(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">, st: StyleId, measure: Measure): { node: Node; region: Rect; post?: (o: Out) => void } {
+  const b = doc.brief, A = doc.aspect, S = safeArea(A);
+  const tall = A === "9:16", wide = A === "16:9";
+  const T = (k: string) => textFor(scene, b, k);
+  const pick = (t: number, q: number, w: number) => (tall ? t : wide ? w : q);
+  switch (scene.type) {
+    case "shutter": {
+      const nameHead = (scene.source[0] || "name") === "name";
+      return {
+        region: wide ? inset(S, 0.05, 0) : S,
+        node: column([
+          text("head", T("head"), nameHead ? "display" : "body", nameHead ? pick(168, 150, 156) : pick(132, 116, 120), { maxLines: 4 }),
+          T("sub") ? space("rule", 12, { w: 160, minH: 8 }) : null,
+          text("sub", T("sub"), "body", pick(66, 58, 60), { maxLines: 4 }),
+        ], 44),
+      };
+    }
+    case "kite": case "magazine": {
+      const n = Math.max(1, scenePoints(scene, b).length);
+      const cols = wide ? (n <= 3 ? n : n === 4 ? 2 : 3) : A === "1:1" ? (n <= 3 ? 1 : 2) : 1;
+      const list = cols === 1;
+      const px = n === 1 ? pick(84, 76, 80) : n <= 3 ? pick(62, 54, 56) : pick(50, 42, 46);
+      const icon = n === 1 ? 120 : list ? 86 : 76;
+      const cards = Array.from({ length: n }, (_, i) => {
+        const t = text("p" + i, T("p" + i), "body", px, { maxLines: 4, align: list ? "left" : "center" }) || space("e" + i, 1);
+        return box("card" + i, 34, list ? iconRow("icon" + i, icon, t, 30) : column([space("icon" + i, icon, { square: true, minH: 44 }), t], 22), { padX: 38 });
+      });
+      return { region: S, node: grid(cards, cols, wide ? 40 : 34) };
+    }
+    case "meter": {
+      const nums = sceneNumbers(scene, b);
+      const n = Math.max(1, nums.length);
+      const cols = n === 1 ? 1 : n === 2 ? (wide ? 2 : 1) : n === 3 ? (wide ? 3 : 1) : 2;
+      const vpx = n === 1 ? pick(230, 200, 220) : n === 2 ? pick(170, 120, 170) : n === 3 ? pick(130, 92, 130) : pick(120, 104, 120);
+      const lpx = n === 1 ? pick(64, 56, 60) : n === 2 ? pick(54, 46, 52) : pick(46, 40, 44);
+      const cells = (nums.length ? nums : [null]).map((num, i) => box("cell" + i, n >= 3 ? 26 : 38, column([
+        text("_v" + i, num ? formatNumber(num, num.value, b.lang) : "0", "num", vpx, { maxLines: 1 }),
+        text("lab" + i, T("lab" + i), "body", lpx, { maxLines: 3 }),
+      ], 10)));
+      const one = n === 1 ? (wide ? S.w * 0.62 : S.w * 0.9) : undefined;
+      return { region: S, node: one ? box("wrap", 0, grid(cells, 1, 0), { w: one }) : grid(cells, cols, 36) };
+    }
+    case "ladoo": return { region: S, node: column([], 0), post: (o) => chartLayout(scene, doc, st, measure, o) };
+    case "phone": {
+      const ph = pick(S.h * 0.5, S.h * 0.9, S.h * 0.9);
+      const phone = space("phone", ph, { w: ph * 0.5, minH: ph * 0.6 });
+      const title = text("title", T("title"), "display", pick(104, 88, 96), { maxLines: tall ? 2 : 4 });
+      const line = text("line", T("line"), "body", pick(54, 46, 52), { maxLines: tall ? 3 : 6 });
+      return {
+        region: S,
+        node: !tall ? split(column([title, line], 30), phone, wide ? 0.55 : 0.5, 40) : column([title, phone, line], 36),
+        post: (o) => {
+          const r = o.rects.phone; if (!r) return;
+          const [x, y, w, h] = r, m = w * 0.06, sw = w - 2 * m;
+          const top = y + m + h * 0.05;
+          // the shop's name and call to action inside the drawn phone are part of the picture: they may get small, never cut
+          const nameF = fitText(b.name || " ", "body", st, sw - 40, 40, 18, 4, measure);
+          o.blocks._pn = { lines: nameF.lines, px: nameF.px, family: nameF.family, weight: nameF.weight, gap: nameF.gap, ...(nameF.overflow ? { overflow: true } : {}), box: [x + m + 20, top + 12, sw - 40, nameF.h], align: "left" };
+          o.rects.phead = [x + m, top, sw, nameF.h + 24];
+          const ctaF = fitText(b.cta.text || " ", "body", st, sw - 70, 36, 18, 4, measure);
+          const cy = y + h - m - h * 0.06 - (ctaF.h + 30);
+          o.rects.pcta = [x + m + 18, cy, sw - 36, ctaF.h + 30];
+          o.blocks._pc = { lines: ctaF.lines, px: ctaF.px, family: ctaF.family, weight: ctaF.weight, gap: ctaF.gap, ...(ctaF.overflow ? { overflow: true } : {}), box: [x + m + 35, cy + 15, sw - 70, ctaF.h], align: "center" };
+        },
+      };
+    }
+    case "seal": {
+      const d = Math.min(S.w * 0.56, S.h * 0.42);
+      return { region: S, node: column([space("seal", d, { square: true, minH: d * 0.5 }), text("name", T("name"), "display", pick(110, 96, 100), { maxLines: 3 })], 48) };
+    }
+    case "price": {
+      const f = offerFigures(b);
+      const tagW = pick(S.w * 0.8, S.w * 0.72, S.w * 0.46);
+      return {
+        region: S,
+        node: column([
+          text("head", T("head"), "display", pick(92, 78, 84), { maxLines: 2 }),
+          text("_old", f.oldS, "num", pick(170, 132, 150), { maxLines: 1, w: S.w * 0.8 }),
+          f.newS ? box("tag", 34, column([text("tag", T("tag"), "body", pick(54, 46, 50), { maxLines: 2 }), text("_new", f.newS, "num", pick(184, 150, 160), { maxLines: 1 })], 4), { w: tagW, padX: 44 }) : null,
+          f.pct ? box("badge", 14, text("_pct", `${f.pct}% ${labelsFor(b).off}`, "body", pick(56, 48, 50), { maxLines: 1 })!, { fit: true, w: tagW, padX: 34 }) : null,
+        ], 34),
+      };
+    }
+    case "countdown": {
+      const L = labelsFor(b);
+      const area = pick(S.h * 0.27, S.h * 0.32, S.h * 0.38);
+      return {
+        region: S,
+        node: column([
+          text("head", T("head"), "body", pick(78, 66, 70), { maxLines: 2 }),
+          space("digits", area, { minH: area * 0.55 }),
+          text("label", T("label"), "body", pick(74, 62, 66), { maxLines: 2 }),
+        ], 40),
+        post: (o) => {
+          // the last day, the day before and an ended offer read as one big line in place of the number
+          const ys = Object.values(o.blocks).map((x) => x.box).concat(o.rects.digits ? [o.rects.digits] : []);
+          const y0 = Math.min(...ys.map((x) => x[1])), y1 = Math.max(...ys.map((x) => x[1] + x[3]));
+          for (const [k, t] of [["_today", L.lastDay], ["_tomorrow", L.tomorrow], ["_ended", L.ended]] as const) {
+            const F = fitText(t, "body", st, S.w * 0.9, pick(150, 128, 140), 40, 3, measure);
+            o.blocks[k] = { lines: F.lines, px: F.px, family: F.family, weight: F.weight, gap: F.gap, ...(F.overflow ? { overflow: true } : {}), box: [S.x + S.w * 0.05, (y0 + y1) / 2 - F.h / 2, S.w * 0.9, F.h], align: "center" };
+          }
+        },
+      };
+    }
+    case "end": {
+      const pad = inset(S, wide ? 0.05 : 0.07, wide ? 0.08 : 0.05);
+      const qr = !!qrPayload(b);
+      const words = [
+        b.logo ? space("logo", 120, { square: true, minH: 72 }) : null,
+        text("name", T("name"), "display", pick(96, 80, 88), { maxLines: 2, align: wide && qr ? "left" : "center" }),
+        text("cta", T("cta"), "body", pick(104, 84, 92), { maxLines: 3, align: wide && qr ? "left" : "center" }),
+        text("phone", T("phone"), "body", pick(78, 60, 62), { maxLines: 1, floor: pick(52, 44, 46), align: wide && qr ? "left" : "center" }),
+        text("address", T("address"), "body", pick(62, 50, 52), { maxLines: 4, floor: pick(44, 38, 40), align: wide && qr ? "left" : "center" }),
+      ];
+      const q = pick(Math.min(S.w * 0.36, S.h * 0.24), S.h * 0.28, S.h * 0.5);
+      const qrNode = space("qr", q, { square: true, minH: 190 });
+      return {
+        region: pad,
+        node: wide && qr ? split(column(words, 26), qrNode, 0.64, 60) : column([...words, qr ? qrNode : null], 30),
+        post: (o) => { o.rects.board = [S.x - 16, S.y - 16, S.w + 32, S.h + 32]; },
+      };
+    }
+    case "photo": {
+      const cap = text("cap", T("cap"), "body", pick(76, 64, 70), { maxLines: 3 });
+      const frame = space("frame", pick(S.h * 0.66, S.h * 0.66, S.h * 0.94), { w: pick(S.w * 0.94, S.w * 0.84, S.w * 0.56), minH: S.h * 0.4 });
+      return { region: S, node: wide ? split(frame, column([cap], 0), 0.58, 50) : column([frame, cap], 40) };
+    }
+  }
+}
+
+/** The chart: bars sized exactly in proportion from zero, each value printed, each label wrapped in its own column. */
+function chartLayout(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">, st: StyleId, measure: Measure, o: Out) {
+  const b = doc.brief, S = safeArea(doc.aspect), tall = doc.aspect === "9:16", wide = doc.aspect === "16:9";
+  const nums = sceneNumbers(scene, b).filter((n) => n.value >= 0);
+  const n = Math.max(1, nums.length);
+  const max = Math.max(1e-9, ...nums.map((x) => x.value));
+  const fb = wide ? 40 : 34;
+  if (scene.variant === 1) {
+    // rows: the label on the left, the bar and its value to the right
+    const lw = S.w * 0.36, gx = 28, vW = S.w * 0.22;
+    const rowsH = (S.h - 40 * (n - 1)) / n;
+    const labs = nums.map((x, i) => fitText(textFor(scene, b, "lab" + i) || " ", "body", st, lw, tall ? 50 : 44, fb, 3, measure));
+    const vals = nums.map((x) => fitText(formatNumber(x, x.value, b.lang), "num", st, vW, tall ? 80 : 66, 30, 1, measure));
+    const vpx = Math.min(...vals.map((v) => v.px));
+    const rowH = Math.min(rowsH, Math.max(...labs.map((l) => l.h), vpx * 1.3) + 30);
+    const y0 = S.y + (S.h - (n * rowH + (n - 1) * 40)) / 2;
+    nums.forEach((x, i) => {
+      const y = y0 + i * (rowH + 40);
+      const l = labs[i];
+      o.blocks["lab" + i] = { lines: l.lines, px: l.px, family: l.family, weight: l.weight, gap: l.gap, ...(l.overflow ? { overflow: true } : {}), box: [S.x, y + (rowH - l.h) / 2, lw, l.h], align: "left" };
+      const barMax = S.w - lw - gx - vW - 20;
+      const len = barMax * (x.value / max);
+      const bt = Math.min(rowH * 0.62, 110);
+      o.rects["bar" + i] = [S.x + lw + gx, y + (rowH - bt) / 2, len, bt];
+      const v = fitText(formatNumber(x, x.value, b.lang), "num", st, vW, vpx, 30, 1, measure);
+      o.blocks["_v" + i] = { lines: v.lines, px: v.px, family: v.family, weight: v.weight, gap: v.gap, ...(v.overflow ? { overflow: true } : {}), box: [S.x + lw + gx + len + 20, y + (rowH - v.h) / 2, vW, v.h], align: "left" };
+    });
+    return;
+  }
+  const colW = S.w / n;
+  const labs = nums.map((_, i) => fitText(textFor(scene, b, "lab" + i) || " ", "body", st, colW * 0.9, tall ? 46 : 40, fb, 3, measure));
+  const labH = Math.max(...labs.map((l) => l.h));
+  const vals0 = nums.map((x) => fitText(formatNumber(x, x.value, b.lang), "num", st, colW * 0.92, tall ? 84 : 70, 30, 1, measure));
+  const vpx = Math.min(...vals0.map((v) => v.px));
+  const vals = nums.map((x) => fitText(formatNumber(x, x.value, b.lang), "num", st, colW * 0.92, vpx, 30, 1, measure));
+  const valH = Math.max(...vals.map((v) => v.h));
+  const baseY = S.y + S.h - labH - 30;
+  o.rects.base = [S.x, baseY, S.w, 8];
+  const top = S.y + valH + 18;
+  const barsH = Math.max(40, baseY - top);
+  nums.forEach((x, i) => {
+    const cx = S.x + colW * (i + 0.5), bw = Math.min(colW * 0.56, 260);
+    const h = barsH * (x.value / max);
+    o.rects["bar" + i] = [cx - bw / 2, baseY - h, bw, h];
+    const v = vals[i];
+    o.blocks["_v" + i] = { lines: v.lines, px: v.px, family: v.family, weight: v.weight, gap: v.gap, ...(v.overflow ? { overflow: true } : {}), box: [cx - colW * 0.46, baseY - h - 18 - v.h, colW * 0.92, v.h], align: "center" };
+    const l = labs[i];
+    o.blocks["lab" + i] = { lines: l.lines, px: l.px, family: l.family, weight: l.weight, gap: l.gap, ...(l.overflow ? { overflow: true } : {}), box: [cx - colW * 0.45, baseY + 24, colW * 0.9, l.h], align: "center" };
+  });
 }
 
 export function lockSig(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">) {
   const st = scene.style || doc.style;
-  const keys = blockSpecs(scene, doc.brief, doc.aspect).map((s) => textFor(scene, doc.brief, s.key));
-  return String(fnv1a(canonicalJSON([scene.type, scene.variant, st, doc.aspect, keys, scene.source, doc.brief.offer?.endsOn || "", scene.type === "end" ? qrPayload(doc.brief) : "", scene.type === "photo" ? scenePhoto(scene, doc.brief).photo?.hash || "" : ""])));
+  const b = doc.brief;
+  const keys = blockSpecs(scene, b, doc.aspect).map((s) => textFor(scene, b, s.key));
+  const nums = sceneNumbers(scene, b).map((n) => formatNumber(n, n.value, b.lang));
+  const extra = scene.type === "price" || scene.type === "photo" ? offerFigures(b) : scene.type === "countdown" ? labelsFor(b) : scene.type === "end" ? [qrPayload(b), !!b.logo] : scene.type === "phone" ? [b.name, b.cta.text] : "";
+  return String(fnv1a(canonicalJSON([LAYOUT_EPOCH, scene.type, scene.variant, st, doc.aspect, keys, nums, scene.source, extra, scene.type === "photo" ? scenePhoto(scene, b).photo?.hash || "" : ""])));
 }
 
+/** Kept for old callers: days from now to the end of an offer's last day. The countdown now counts from the viewer's date. */
 export function daysLeft(endsOn: string | undefined, nowMs: number) {
   if (!endsOn) return 0;
   const end = Date.parse(endsOn + "T23:59:59");
   return Math.max(0, Math.ceil((end - nowMs) / 86400000));
 }
 
-/** Freezes line breaks and font sizes into the scene. Runs in the studio at edit and save time. */
+/** The studio and the server inject a QR encoder; the matrix is frozen into the end card's lock so players need none. */
 export type QrFn = (text: string) => { n: number; bits: string } | undefined;
 let qrImpl: QrFn | undefined;
-/** The studio injects a QR encoder; the matrix is frozen into the end card's lock so players need none. */
 export function setQrEncoder(fn: QrFn) { qrImpl = fn; }
+/** What the end card's QR opens: the shop's own link, else a WhatsApp chat with the same number the share page uses. */
 export function qrPayload(b: Brief) {
   if (b.cta.url && /^https?:\/\//.test(b.cta.url)) return b.cta.url;
-  if (b.cta.phone) return "https://wa.me/" + b.cta.phone.replace(/[^0-9]/g, "");
+  const d = normalizePhone(b.cta.phone);
+  if (d.length >= 8) return "https://wa.me/" + d;
   return "";
 }
 
-export function layoutScene(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">, measure: Measure = defaultMeasure, nowMs?: number): LayoutLock {
+/** Freezes line breaks, font sizes and shapes into the scene. Runs in the studio at edit time and in the player. */
+export function layoutScene(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">, measure: Measure = defaultMeasure, _nowMs?: number): LayoutLock {
+  void _nowMs;
   const st = scene.style || doc.style;
-  const blocks: Record<string, TextBlock> = {};
-  for (const spec of blockSpecs(scene, doc.brief, doc.aspect)) {
-    const t = textFor(scene, doc.brief, spec.key);
-    if (t) blocks[spec.key] = fitBlock(t, spec, st, measure);
-  }
-  const lock: LayoutLock = { rv: RENDERER_VERSION, aspect: doc.aspect, style: st, blocks, sig: lockSig(scene, doc) };
-
-  if (scene.type === "countdown") {
-    const fresh = nowMs ? daysLeft(doc.brief.offer?.endsOn, nowMs) : undefined;
-    lock.days = scene.text.days !== undefined ? Number(scene.text.days) : fresh ?? scene.lock?.days ?? 0;
-  }
+  const [W] = dims(doc.aspect);
+  const big = W > 1080;
+  const P = plan(scene, doc, st, measure);
+  const out = solve(P.node, P.region, { st, measure, fb: big ? 40 : 34, fd: big ? 50 : 42 });
+  P.post?.(out);
+  // a tenth of a pixel is plenty, and keeps a saved doc small
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  for (const k in out.blocks) { const bl = out.blocks[k]; bl.box = bl.box.map(r1) as Box; }
+  for (const k in out.rects) out.rects[k] = out.rects[k].map(r1) as Box;
+  const lock: LayoutLock = { rv: RENDERER_VERSION, ep: LAYOUT_EPOCH, aspect: doc.aspect, style: st, blocks: out.blocks, rects: out.rects, sig: lockSig(scene, doc) };
   if (scene.type === "end") {
     const payload = qrPayload(doc.brief);
+    // the player has no encoder: it keeps the matrix the server sent, which the server encodes fresh for every page
     lock.qr = payload ? (qrImpl?.(payload) ?? scene.lock?.qr) : undefined;
   }
   return lock;
 }
 
+/** A lock this code can draw as it is: same renderer, same layout epoch, same words. */
+export const lockFresh = (s: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">) =>
+  !!s.lock && s.lock.ep === LAYOUT_EPOCH && s.lock.sig === lockSig(s, doc) && s.lock.rv === RENDERER_VERSION;
+
 /** Re-lays out only scenes whose lock is stale; untouched scenes keep object identity. */
 export function relayout(doc: Doc, measure: Measure = defaultMeasure, nowMs?: number): Doc {
   let changed = false;
   const scenes = doc.scenes.map((s) => {
-    const sig = lockSig(s, doc);
-    if (s.lock && s.lock.sig === sig && s.lock.rv === RENDERER_VERSION) return s;
+    if (lockFresh(s, doc)) return s;
     changed = true;
     return { ...s, lock: layoutScene(s, doc, measure, nowMs) };
   });
-  // a doc laid out by this renderer says so, so its share link loads the player that drew it
+  // a doc laid out by this renderer says so
   if (!changed && doc.renderer === RENDERER_VERSION) return doc;
   return { ...doc, renderer: RENDERER_VERSION, scenes: changed ? scenes : doc.scenes };
 }

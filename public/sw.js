@@ -2,8 +2,8 @@
 // Immutable assets (Next chunks, video fonts, the versioned player, logos) are cache-first.
 // Pages are network-first and fall back to the last copy seen, so an open shop still loads offline.
 // API calls are never cached: saves queue in IndexedDB and the page retries them.
-const SHELL = "dh-shell-v1";
-const ASSETS = "dh-assets-v2";
+const SHELL = "dh-shell-v2";
+const ASSETS = "dh-assets-v3";
 const PRECACHE = ["/", "/f/fonts.json", "/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
@@ -18,7 +18,8 @@ self.addEventListener("activate", (e) => {
   );
 });
 
-const immutable = (p) => p.startsWith("/_next/static/") || p.startsWith("/f/") || p.startsWith("/r/") || p.startsWith("/api/logos/");
+// only a player folder whose name carries a build hash (/r/1.3.0-ab12cd34ef/) is immutable; /r/1.2.0/ is not
+const immutable = (p) => p.startsWith("/_next/static/") || p.startsWith("/f/") || /^\/r\/[0-9.]+-[0-9a-f]+\//.test(p) || p.startsWith("/api/logos/");
 
 self.addEventListener("fetch", (e) => {
   const req = e.request;

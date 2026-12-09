@@ -1,11 +1,12 @@
 // Doc model, deterministic PRNG, colour maths and easing. Zero dependencies.
-export const RENDERER_VERSION = "1.2.0";
+export const RENDERER_VERSION = "1.3.0";
+/** Every renderer version a saved doc may name. The share page always loads today's build, from a hashed path. */
+export const RENDERERS: readonly string[] = ["1.0.0", "1.1.0", "1.2.0", "1.3.0"];
 /**
- * Every player version ever shipped under /r/<v>/. Their layout maths is the same, so a lock from any of them is valid.
- * 1.2.0 draws the regional scripts (Gujarati, Bengali, Tamil, Telugu, Kannada, Malayalam, Gurmukhi). Files under /r/
- * are cached as immutable for a year, so a new version number is how a phone that already holds 1.1.0 gets them.
+ * Bumped whenever the layout maths changes. A lock from an older epoch is laid out again before it is drawn, so a
+ * link published before a fix shows the fix too. The build script never rewrites this number.
  */
-export const RENDERERS: readonly string[] = ["1.0.0", "1.1.0", "1.2.0"];
+export const LAYOUT_EPOCH = 2;
 export const FPS = 30;
 export const FRAME_MS = 1000 / FPS;
 
@@ -41,6 +42,19 @@ export const isRegional = (l: string): l is RegionalLang => Object.prototype.has
 /** The words a scene writes by itself (not from the brief's own lines). A translated copy carries them in its language. */
 export type Labels = { priceTag?: string; countdown?: string; daysLeft?: string };
 export const DEFAULT_LABELS: Required<Labels> = { priceTag: "Ab sirf", countdown: "Offer khatam hone mein", daysLeft: "din baaki" };
+/** Every word a scene writes by itself, in the brief's own language. */
+export type LabelSet = Required<Labels> & { dayLeft: string; lastDay: string; tomorrow: string; ended: string; off: string; years: string; seats: string };
+const LABEL_SETS: Record<"en" | "hi" | "hinglish", LabelSet> = {
+  en: { priceTag: "Now only", countdown: "Offer ends in", daysLeft: "days left", dayLeft: "day left", lastDay: "Last day today", tomorrow: "Ends tomorrow", ended: "Offer ended", off: "OFF", years: "years", seats: "seats" },
+  hinglish: { priceTag: "Ab sirf", countdown: "Offer khatam hone mein", daysLeft: "din baaki", dayLeft: "din baaki", lastDay: "Aaj aakhri din", tomorrow: "Kal tak", ended: "Offer khatam", off: "OFF", years: "saal", seats: "seats" },
+  hi: { priceTag: "अब सिर्फ़", countdown: "ऑफ़र ख़त्म होने में", daysLeft: "दिन बाकी", dayLeft: "दिन बाकी", lastDay: "आज आख़िरी दिन", tomorrow: "कल तक", ended: "ऑफ़र ख़त्म", off: "छूट", years: "साल", seats: "सीटें" },
+};
+/** The labels for a brief: its own (a translated copy carries them), else the set for its language. */
+export function labelsFor(b: { lang: Lang; labels?: Labels }): LabelSet {
+  const base = b.lang === "hi" ? LABEL_SETS.hi : b.lang === "hinglish" ? LABEL_SETS.hinglish : LABEL_SETS.en;
+  const own = b.labels || {};
+  return { ...base, priceTag: own.priceTag || base.priceTag, countdown: own.countdown || base.countdown, daysLeft: own.daysLeft || base.daysLeft };
+}
 export type Brief = {
   lang: Lang;
   name: string;
@@ -58,8 +72,11 @@ export type Brief = {
   /** The shop's name in Latin letters, kept on a translated copy: link previews cannot join Indic letters, so they show this. */
   nameLatin?: string;
 };
-export type TextBlock = { lines: string[]; px: number; family: string; weight: number; box: [number, number, number, number]; align: "left" | "center" };
-export type LayoutLock = { rv: string; aspect: Aspect; style: StyleId; blocks: Record<string, TextBlock>; days?: number; qr?: { n: number; bits: string }; sig: string };
+/** gap: the space drawn between words, in px (display fonts get a wider one than their own). overflow: the words did not all fit. */
+export type TextBlock = { lines: string[]; px: number; family: string; weight: number; box: [number, number, number, number]; align: "left" | "center"; gap?: number; overflow?: boolean };
+export type Box = [number, number, number, number];
+/** rects: the shapes a scene draws (cards, the price tag, the QR), placed with the text so nothing can collide. */
+export type LayoutLock = { rv: string; ep?: number; aspect: Aspect; style: StyleId; blocks: Record<string, TextBlock>; rects?: Record<string, Box>; days?: number; qr?: { n: number; bits: string }; sig: string };
 export type Scene = {
   id: string; type: SceneType; variant: 0 | 1 | 2;
   durMs: number; inMs: number; speed: number;
@@ -71,31 +88,33 @@ export type Doc = {
   style: StyleId; aspect: Aspect; lengthSec: 10 | 15 | 30 | 45 | 60; scenes: Scene[];
 };
 
+/** Plain names for each scene. Both say what the scene shows. */
 export const SCENE_LABEL: Record<SceneType, { hi: string; en: string }> = {
-  shutter: { hi: "Shutter pe likha", en: "Shutter Type" },
-  meter: { hi: "Meter", en: "Meter Counter" },
-  kite: { hi: "Patang", en: "Kite Cards" },
-  magazine: { hi: "Patrika", en: "Magazine Stack" },
-  phone: { hi: "Phone", en: "Phone in Hand" },
-  ladoo: { hi: "Ladoo chart", en: "Ladoo Chart" },
-  seal: { hi: "Mohar", en: "Seal Reveal" },
-  price: { hi: "Daam kata", en: "Price Slash" },
-  countdown: { hi: "Bas itne din", en: "Countdown" },
-  end: { hi: "Aakhri board", en: "Hoarding End Card" },
-  photo: { hi: "Saaman ki photo", en: "Product Photo" },
+  shutter: { hi: "Title", en: "Title" },
+  meter: { hi: "Number", en: "Number" },
+  kite: { hi: "Highlights", en: "Highlights" },
+  magazine: { hi: "Highlights", en: "Highlights" },
+  phone: { hi: "Order online", en: "Order online" },
+  ladoo: { hi: "Chart", en: "Chart" },
+  seal: { hi: "Logo", en: "Logo" },
+  price: { hi: "Offer price", en: "Offer price" },
+  countdown: { hi: "Countdown", en: "Countdown" },
+  end: { hi: "Contact card", en: "Contact card" },
+  photo: { hi: "Photo", en: "Photo" },
 };
+/** The three ways each scene can move in. Every one ends in the same layout. */
 export const VARIANTS: Record<SceneType, [string, string, string]> = {
-  shutter: ["rib-roll", "slam", "stencil-wipe"],
-  meter: ["odometer", "taxi-meter", "board"],
-  kite: ["swoop", "tug", "line-up"],
-  magazine: ["deal", "fan", "flip"],
-  phone: ["tilt", "scroll-feed", "tap"],
-  ladoo: ["bars", "row", "stacked"],
-  seal: ["stamp", "unfold", "bulbs"],
-  price: ["brush", "stamp", "tag-flip"],
-  countdown: ["flip-board", "calendar", "ticket"],
-  end: ["lit", "painted", "enamel"],
-  photo: ["pan", "zoom", "tilt"],
+  shutter: ["Roll up", "Pop in", "Wipe"],
+  meter: ["Count up", "Meter", "Board"],
+  kite: ["Slide in", "Drop in", "Fade up"],
+  magazine: ["Slide in", "Pop in", "Flip"],
+  phone: ["Tilt", "Scroll", "Tap"],
+  ladoo: ["Bars", "Rows", "Columns"],
+  seal: ["Stamp", "Spin in", "Lights"],
+  price: ["Slash", "Stamp", "Flip"],
+  countdown: ["Flip", "Calendar", "Ticket"],
+  end: ["Lights", "Board", "Enamel"],
+  photo: ["Pan", "Zoom", "Tilt"],
 };
 /** A one-glyph mark per scene, for tight spots like the reel strip on a phone. */
 export const SCENE_GLYPH: Record<SceneType, string> = {
@@ -168,24 +187,24 @@ function fromOklch(L: number, C: number, H: number) {
   );
 }
 const cCache = new Map<string, string>();
-/** Moves the text colour's OKLCH lightness toward black or white in 0.04 steps until WCAG passes. */
-export function ensureContrast(fg: string, bg: string, largeText = false) {
-  const key = fg + bg + (largeText ? 1 : 0);
+export const INK_DARK = "#1B1A17", INK_LIGHT = "#F6E9D2";
+/**
+ * The text colour for a fill: the wanted colour when it reads at 4.5:1 or better, else the dark or light ink that
+ * reads best, else pure black or white. Every size is held to 4.5:1, and the ink is never nudged to a muddy grey.
+ */
+export function ensureContrast(fg: string, bg: string) {
+  const key = fg + bg;
   const hit = cCache.get(key); if (hit) return hit;
-  const need = largeText ? 3 : 4.5;
   let out = fg;
-  if (contrast(fg, bg) < need) {
-    const [L0, C, H] = toOklch(fg);
-    const dir = luminance(bg) > 0.18 ? -1 : 1;
-    let L = L0, c = C;
-    for (let i = 0; i < 30 && contrast(out, bg) < need; i++) {
-      L = clamp(L + dir * 0.04, 0, 1); c *= 0.92; out = fromOklch(L, c, H);
-    }
-    if (contrast(out, bg) < need) out = dir < 0 ? "#000000" : "#ffffff";
+  if (contrast(fg, bg) < 4.5) {
+    const best = [INK_DARK, INK_LIGHT].sort((a, b) => contrast(b, bg) - contrast(a, bg))[0];
+    out = contrast(best, bg) >= 4.5 ? best : contrast("#000000", bg) >= contrast("#ffffff", bg) ? "#000000" : "#ffffff";
   }
   cCache.set(key, out);
   return out;
 }
+/** A lighter or darker shade of a colour, by OKLCH lightness. */
+export function shade(h: string, dL: number) { const [L, C, H] = toOklch(h); return fromOklch(clamp(L + dL, 0, 1), C, H); }
 export const isHex = (s: string) => /^#[0-9a-fA-F]{6}$/.test(s);
 export const hasDeva = (s: string) => /[ऀ-ॿ]/.test(s);
 const SCRIPT_RANGES: [Script, RegExp][] = [
@@ -216,10 +235,42 @@ export function nanoid(n = 8) {
   return s;
 }
 
-export function formatNumber(n: NumberItem, v = n.value) {
+/**
+ * A number as the shop wrote it: Indian digit grouping, up to two decimals, never rounded up (4.75 stays 4.75).
+ * A count-up passes the running value; it shows the final value's decimals only once it lands.
+ */
+export function formatNumber(n: NumberItem, v = n.value, lang: Lang = "en") {
   const pre = n.prefix === "Rs" ? "Rs " : n.prefix;
-  const shown = n.value % 1 ? v.toFixed(1) : Math.round(v).toLocaleString("en-IN");
-  return pre + shown + n.suffix;
+  const dec = decimals(n.value);
+  const done = v === n.value;
+  const x = done ? v : Math.trunc(v);
+  const shown = x.toLocaleString("en-IN", { maximumFractionDigits: done ? dec : 0 });
+  const L = labelsFor({ lang });
+  const suf = n.suffix === " saal" ? " " + L.years : n.suffix === " seats" ? " " + L.seats : n.suffix;
+  return pre + shown + suf;
+}
+function decimals(v: number) {
+  const s = String(v); const i = s.indexOf(".");
+  return i < 0 ? 0 : Math.min(2, s.length - i - 1);
+}
+export function formatPrice(v: number) { return "₹" + v.toLocaleString("en-IN", { maximumFractionDigits: 2 }); }
+
+/**
+ * One phone number for every place that dials or messages it: digits only, leading zeros dropped, and 91 in front of a
+ * bare 10-digit Indian number. "98765 43210", "098765 43210" and "+91 98765 43210" all become 919876543210.
+ */
+export function normalizePhone(phone: string | undefined) {
+  const d = (phone || "").replace(/[^0-9]/g, "").replace(/^0+/, "");
+  return d.length === 10 ? "91" + d : d;
+}
+
+/** Today's date in India as YYYY-MM-DD. An offer's last day is counted in the shop's own time zone. */
+export function istToday(nowMs = Date.now()) {
+  return new Date(nowMs + 5.5 * 3600e3).toISOString().slice(0, 10);
+}
+/** Whole calendar days from today to an offer's last day: 0 on the last day, 1 the day before, below 0 once it ended. */
+export function daysUntil(endsOn: string, today: string) {
+  return Math.round((Date.parse(endsOn + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 86400000);
 }
 
 export function graphemesSafe(text: string): string[] {

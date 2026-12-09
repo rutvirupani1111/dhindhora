@@ -1,6 +1,6 @@
 // The director: a pure, deterministic function from a brief and a take number to a storyboard. No AI.
 import type { Brief, Doc, Scene, SceneType } from "./core";
-import { canonicalJSON, fnv1a, hasIndic, mulberry32, photoKey } from "./core";
+import { canonicalJSON, fnv1a, formatNumber, formatPrice, hasIndic, labelsFor, mulberry32, photoKey } from "./core";
 
 const OFFER_RE = /\d+\s*%|₹\s*\d+|rs\.?\s*\d+|\boff\b|sale|offer|छूट|ऑफ़र/i;
 const ONLINE_RE = /\b(app|website|online|order)\b|ऐप|वेबसाइट|ऑनलाइन/i;
@@ -23,7 +23,8 @@ export function director(brief: Brief, seed: number, lengthSec: Doc["lengthSec"]
   else beats.push({ type: "shutter", source: ["name", "oneLiner"] });
   // offer
   const o = brief.offer;
-  if (o?.oldPrice != null && o?.newPrice != null) beats.push({ type: "price", source: ["offer"] });
+  // a price scene only for a real saving: a price that went up is never drawn struck out
+  if (o?.oldPrice != null && o?.newPrice != null && o.newPrice < o.oldPrice) beats.push({ type: "price", source: ["offer"] });
   else {
     if (OFFER_RE.test(brief.oneLiner)) beats.push({ type: "shutter", source: ["oneLiner"], variant: 1 });
     else {
@@ -33,17 +34,22 @@ export function director(brief: Brief, seed: number, lengthSec: Doc["lengthSec"]
   }
   // product photos come right after the hook and the offer: show the thing, then talk about it
   (brief.photos || []).slice(0, 3).forEach((ph, i) => beats.push({ type: "photo", source: [photoKey(ph.hash)], optional: i === 0 ? undefined : i === 1 ? 3 : 2 }));
-  if (ONLINE_RE.test(brief.oneLiner)) beats.push({ type: "phone", source: ["oneLiner", ...brief.points.map((p) => "points." + p.id)], optional: 3 });
-  // points
+  if (ONLINE_RE.test(brief.oneLiner)) beats.push({ type: "phone", source: ["oneLiner"], optional: 3 });
+  // points: one card each. A long video gives every point a scene of its own instead of holding one card still
   const pts = brief.points.filter((p) => p.text.trim());
-  if (pts.length === 3) beats.push({ type: "kite", source: pts.map((p) => "points." + p.id) });
+  const long = lengthSec >= 30;
+  if (long && pts.length) pts.slice(0, 6).forEach((p, i) => beats.push({ type: "kite", source: ["points." + p.id], optional: i >= 3 ? 3 : undefined }));
+  else if (pts.length >= 1 && pts.length <= 3) beats.push({ type: "kite", source: pts.map((p) => "points." + p.id) });
+  // a short video cannot give six cards their 1.5 s each: it shows the first three, which the owner put first
+  else if (pts.length >= 4 && lengthSec <= 15) beats.push({ type: "kite", source: pts.slice(0, 3).map((p) => "points." + p.id) });
   else if (pts.length >= 4) beats.push({ type: "magazine", source: pts.slice(0, 6).map((p) => "points." + p.id) });
-  // numbers
-  const nums = brief.numbers;
-  if (nums.length === 1 || nums.length === 2) nums.forEach((n, i) => beats.push({ type: "meter", source: ["numbers." + n.id], optional: i === 1 ? 4 : undefined }));
+  // numbers: only ones the shop wrote; an empty or zero number draws nothing
+  const nums = brief.numbers.filter((n) => Number.isFinite(n.value) && n.value !== 0);
+  if (nums.length === 1 || nums.length === 2 || (long && nums.length)) nums.forEach((n, i) => beats.push({ type: "meter", source: ["numbers." + n.id], optional: i >= 1 ? 4 : undefined }));
   else if (nums.length >= 3) beats.push({ type: "meter", source: nums.map((n) => "numbers." + n.id), variant: 2 });
+  // a chart only compares like with like, and never draws a negative bar
   const groups = new Map<string, string[]>();
-  for (const n of nums) { const k = n.prefix + "|" + n.suffix; groups.set(k, [...(groups.get(k) || []), "numbers." + n.id]); }
+  for (const n of nums) { if (n.value < 0) continue; const k = n.prefix + "|" + n.suffix; groups.set(k, [...(groups.get(k) || []), "numbers." + n.id]); }
   const g = [...groups.values()].find((v) => v.length >= 2);
   if (g) beats.push({ type: "ladoo", source: g, optional: 1 });
   if (o?.endsOn && (!todayISO || o.endsOn >= todayISO)) beats.push({ type: "countdown", source: ["offer"], optional: 2 });
@@ -57,15 +63,15 @@ export function director(brief: Brief, seed: number, lengthSec: Doc["lengthSec"]
     }
   }
 
-  // drop optional beats until the minimums fit
+  // drop optional beats until every scene's minimum fits
   const totalMs = lengthSec * 1000;
-  const MIN = 1400;
+  const need = (l: Beat[]) => l.reduce((a, b, i) => a + minFor(b.type, b.source.length, i, l.length), 0);
   let list = beats.slice();
   for (const level of [1, 2, 3, 4]) {
-    if (list.length * MIN <= totalMs) break;
+    if (need(list) <= totalMs) break;
     list = list.filter((b) => b.optional !== level);
   }
-  while (list.length * MIN > totalMs && list.length > 2) list.splice(list.length - 2, 1);
+  while (need(list) > totalMs && list.length > 2) list.splice(list.length - 2, 1);
 
   const occ = new Map<string, number>();
   const scenes: Scene[] = list.map((b) => {
@@ -85,36 +91,64 @@ export function director(brief: Brief, seed: number, lengthSec: Doc["lengthSec"]
   return scenes;
 }
 
-function naturalMs(s: Scene, b: Brief, idx: number, n: number) {
-  let txt = "";
-  if (s.type === "shutter") txt = s.source[0] === "name" ? b.name + " " + b.oneLiner : b.oneLiner;
-  else if (s.type === "kite" || s.type === "magazine") txt = s.source.map((r) => b.points.find((p) => "points." + p.id === r)?.text || "").join(" ");
-  else if (s.type === "end") txt = [b.cta.text, b.cta.phone, b.cta.address, b.name].filter(Boolean).join(" ");
-  else if (s.type === "phone") txt = b.oneLiner;
-  else if (s.type === "photo") txt = "";
-  else txt = s.source.join(" ");
-  const floor = s.type === "magazine" ? 800 * s.source.length : s.type === "kite" ? 1800 : s.type === "photo" ? 2400 : 1200;
-  let ms = readMs(txt) + floor;
-  if (idx === 0) ms = Math.max(ms, 1600);
-  if (idx === n - 1) ms = Math.max(ms, 2500);
-  return Math.max(1400, ms);
+/** The shortest a scene may be: long enough to move in and then be read for a second. */
+function minFor(type: SceneType, n: number, idx: number, count: number) {
+  const base: Record<SceneType, number> = { shutter: 2400, meter: 3000, kite: 3000, magazine: 0, phone: 2800, ladoo: 3000, seal: 2400, price: 3200, countdown: 3000, end: 3000, photo: 2800 };
+  let m = type === "magazine" ? Math.max(3000, 1500 * n) : type === "kite" ? Math.max(2600, 900 + 800 * n) : base[type];
+  if (idx === 0) m = Math.min(m, 2400);
+  if (idx === count - 1) m = Math.max(m, 3000);
+  return m;
 }
 
-/** Scale to lengthSec, clamp, redistribute, round to 100 ms (3 whole frames at 30 fps); the sum is exact. */
+/** The words a scene actually shows, for its reading time. */
+function shownText(s: Scene, b: Brief) {
+  const L = labelsFor(b);
+  const pt = (r: string) => b.points.find((p) => "points." + p.id === r)?.text || "";
+  const num = (r: string) => { const n = b.numbers.find((x) => "numbers." + x.id === r); return n ? formatNumber(n, n.value, b.lang) + " " + n.label : ""; };
+  switch (s.type) {
+    case "shutter": return s.source[0] === "name" ? b.name + " " + b.oneLiner : (s.source[0] === "oneLiner" ? b.oneLiner : pt(s.source[0])) + " " + b.name;
+    case "kite": case "magazine": return s.source.map(pt).join(" ");
+    case "meter": case "ladoo": return s.source.map(num).join(" ");
+    case "price": { const o = b.offer || {}; return [b.name, o.oldPrice != null ? formatPrice(o.oldPrice) : "", L.priceTag, o.newPrice != null ? formatPrice(o.newPrice) : "", "20% " + L.off].join(" "); }
+    case "countdown": return [L.countdown, "12", L.daysLeft].join(" ");
+    case "end": return [b.name, b.cta.text, b.cta.phone, b.cta.address].filter(Boolean).join(" ");
+    case "phone": return [b.name, b.oneLiner].join(" ");
+    case "seal": return b.name;
+    case "photo": return "";
+  }
+}
+
+/** How much of the spare time a scene gets: the offer first, then the proof (points, numbers), then the rest. */
+const WEIGHT: Record<SceneType, number> = { price: 1.5, countdown: 1.2, kite: 1.3, magazine: 1.3, meter: 1.2, ladoo: 1.2, photo: 1.1, phone: 1, seal: 0.8, shutter: 0.8, end: 0.9 };
+
+function naturalMs(s: Scene, b: Brief, idx: number, n: number) {
+  const reveal = s.type === "magazine" || s.type === "kite" ? 500 + s.source.length * 230 : 1400;
+  return Math.max(minFor(s.type, s.source.length, idx, n), reveal + readMs(shownText(s, b)) + 1000);
+}
+
+/**
+ * Scale to lengthSec, clamp, redistribute, round to 100 ms (3 whole frames at 30 fps); the sum is exact. The title and
+ * the contact card are capped near 4 s in a short video, so the middle (the offer and the proof) gets the time.
+ */
 export function assignDurations(scenes: Scene[], b: Brief, lengthSec: number) {
   const total = lengthSec * 1000, n = scenes.length;
   if (!n) return;
   const nat = scenes.map((s, i) => naturalMs(s, b, i, n));
-  const sum = nat.reduce((a, x) => a + x, 0);
-  const mins = scenes.map((_, i) => (i === n - 1 ? 2500 : i === 0 ? 1600 : 1400));
-  let d = nat.map((x, i) => Math.min(6000, Math.max(mins[i], (x * total) / sum)));
-  const cap = 12000;
-  for (let pass = 0; pass < 8; pass++) {
+  const mins = scenes.map((s, i) => minFor(s.type, s.source.length, i, n));
+  const edgeCap = Math.min(7000, Math.max(4000, total * 0.12));
+  const caps = scenes.map((s, i) => Math.max(mins[i], i === 0 || i === n - 1 ? edgeCap : 9000));
+  let d = nat.map((x, i) => Math.min(caps[i], Math.max(mins[i], x)));
+  for (let pass = 0; pass < 12; pass++) {
     const rem = total - d.reduce((a, x) => a + x, 0);
     if (Math.abs(rem) < 1) break;
-    const free = d.map((x, i) => (rem > 0 ? x < cap : x > Math.min(mins[i], total / n)));
-    const base = d.reduce((a, x, i) => a + (free[i] ? x : 0), 0) || 1;
-    d = d.map((x, i) => (free[i] ? Math.min(cap, Math.max(Math.min(mins[i], total / n), x + (rem * x) / base)) : x));
+    const free = d.map((x, i) => (rem > 0 ? x < caps[i] : x > mins[i]));
+    if (!free.some(Boolean)) {
+      // nothing left to grow: lift every cap (a long video with little to say holds each scene a little longer)
+      if (rem > 0) { for (let i = 0; i < n; i++) caps[i] = 12000; continue; }
+      break;
+    }
+    const wsum = d.reduce((a, x, i) => a + (free[i] ? WEIGHT[scenes[i].type] * x : 0), 0) || 1;
+    d = d.map((x, i) => (free[i] ? Math.min(caps[i], Math.max(mins[i], x + (rem * WEIGHT[scenes[i].type] * x) / wsum)) : x));
   }
   let units = d.map((x) => Math.max(14, Math.round(x / 100)));
   let diff = lengthSec * 10 - units.reduce((a, x) => a + x, 0);
@@ -128,6 +162,16 @@ export function assignDurations(scenes: Scene[], b: Brief, lengthSec: number) {
     if (order.every((i) => (diff > 0 ? units[i] >= 120 : units[i] <= 14))) break;
   }
   scenes.forEach((s, i) => (s.durMs = units[i] * 100));
+}
+
+/**
+ * Whether a brief has enough to say for a video of this length: no scene would have to hold still for long (the title
+ * and contact card at most 7 s, any other scene at most 9 s). The form offers only the lengths a brief can fill.
+ */
+export function lengthFits(brief: Brief, lengthSec: Doc["lengthSec"], todayISO?: string) {
+  if (lengthSec <= 15) return true;
+  const sc = director(brief, 1, lengthSec, todayISO);
+  return sc.every((s, i) => s.durMs <= (i === 0 || i === sc.length - 1 ? 7000 : 9000));
 }
 
 /** A new take keeps every hand edit: matched by first source key, edited fields copied back, user scenes kept in place. */
@@ -150,7 +194,8 @@ export function reconcile(oldScenes: Scene[], fresh: Scene[], keepLook = false):
       else if (k === "type") n.type = old.type;
     }
     if (old.text.em !== undefined) n.text.em = old.text.em;
-    if (old.text.days !== undefined) n.text.days = old.text.days;
+    // the day count is never stored: it is counted from the viewer's date every time the video plays
+    delete n.text.days;
     return n;
   });
   if (keepLook) {

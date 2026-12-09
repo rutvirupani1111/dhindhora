@@ -1,7 +1,7 @@
 import type { Brief, Doc, Script, StyleId } from "./core";
 import { ensureContrast, isHex, regionalScript } from "./core";
 
-export type Transition = "hinge" | "halftone-burn" | "shutter" | "paper-fold" | "bulb-flicker";
+export type Transition = "wipe" | "halftone-burn" | "shutter" | "paper-fold" | "bulb-flicker";
 export type Style = {
   id: StyleId; label: string; labelHi: string;
   ground: string; ink: string; accents: string[]; panel: string;
@@ -16,7 +16,7 @@ export const STYLES: Record<StyleId, Style> = {
     id: "truck", label: "Truck Art", labelHi: "Truck art",
     ground: "#0F5E3A", ink: "#F6E9D2", accents: ["#D7261E", "#F07F13", "#F2B705"], panel: "#0A4329",
     fonts: { display: "Yatra One", displayWeight: 400, deva: "Yatra One", devaWeight: 400, body: "Baloo 2" },
-    texture: "enamel", border: "lotus", transition: "hinge",
+    texture: "enamel", border: "lotus", transition: "wipe",
   },
   cinema: {
     id: "cinema", label: "Cinema Poster", labelHi: "Cinema poster",
@@ -39,26 +39,37 @@ export const STYLES: Record<StyleId, Style> = {
   neon: {
     id: "neon", label: "Neon Chowk", labelHi: "Neon chowk",
     ground: "#2B1E2F", ink: "#F6E9D2", accents: ["#FF4FA3", "#3FE0D0", "#F2B705"], panel: "#3A2A3F",
-    fonts: { display: "Monoton", displayWeight: 400, deva: "Baloo 2", devaWeight: 700, body: "Baloo 2" },
+    fonts: { display: "Baloo 2", displayWeight: 700, deva: "Baloo 2", devaWeight: 700, body: "Baloo 2" },
     texture: "brick", border: "tube", transition: "bulb-flicker",
   },
 };
 
 export type Palette = { ground: string; ink: string; panel: string; a: string[]; s: Style };
 const pCache = new Map<string, Palette>();
-/** Brand pins replace the style's accents in order; ground and secondary palette stay the style's own. */
+/** Extra fills a palette can fall back on when brand colours repeat one of the style's own. */
+const SPARE = ["#00707A", "#E0218A", "#3F8F3A", "#7A3E9D", "#F07F13", "#D7261E", "#F2B705"];
+const near = (x: string, y: string) => x.toLowerCase() === y.toLowerCase();
+/**
+ * Brand pins replace the style's accents in order; ground and panel stay the style's own. A colour is never used
+ * twice, and never the same as the ground, so two cards side by side can always be told apart.
+ */
 export function palette(styleId: StyleId, brief: Pick<Brief, "colors">): Palette {
   const key = styleId + (brief.colors || []).join("");
   const hit = pCache.get(key); if (hit) return hit;
   const s = STYLES[styleId];
-  const a = s.accents.slice();
-  (brief.colors || []).slice(0, 3).forEach((c, i) => { if (isHex(c)) a[i] = c; });
+  const brand = (brief.colors || []).filter(isHex).slice(0, 3);
+  const a: string[] = [];
+  for (const c of [...brand, ...s.accents, ...SPARE]) {
+    if (a.length >= 3) break;
+    if (near(c, s.ground) || a.some((x) => near(x, c))) continue;
+    a.push(c);
+  }
   const p = { ground: s.ground, ink: ensureContrast(s.ink, s.ground), panel: s.panel, a, s };
   pCache.set(key, p);
   return p;
 }
-/** Text colour for a fill, auto-corrected to WCAG AA (3:1 for 48 px and up). */
-export function textOn(fg: string, bg: string, px: number) { return ensureContrast(fg, bg, px >= 48); }
+/** Text colour for a fill: always 4.5:1 or better, at every size. */
+export function textOn(fg: string, bg: string, _px?: number) { void _px; return ensureContrast(fg, bg); }
 
 /** The families a style draws with, plus each regional script's families when the doc uses that script. */
 export function fontFiles(styleId: StyleId, scripts: Script[] = []): string[] {

@@ -1,8 +1,8 @@
-export * from "./core";
+﻿export * from "./core";
 export * from "./styles";
 export * from "./layout";
 export * from "./frame";
 export * from "./director";
 export * from "./translit";
-export { SCENES } from "./scenes";
+export { SCENES, revealMs } from "./scenes";
 export type { Assets } from "./scenes";
