@@ -16,7 +16,7 @@ export const STRINGS = {
   yours: { en: "Your videos", "hi-Latn": "Aapke video" },
   empty: { en: "No videos yet.", "hi-Latn": "Abhi koi video nahi." },
   examples: { en: "Examples", "hi-Latn": "Examples" },
-  exampleNote: { en: "Example shops, made with this app.", "hi-Latn": "Is app se bani example dukaanein." },
+  exampleNote: { en: "Press Use this example to start from one of these.", "hi-Latn": "Inme se kisi se shuru karne ke liye Use this example dabaiye." },
   open: { en: "Open", "hi-Latn": "Kholo" },
   more: { en: "More", "hi-Latn": "Aur" },
   useExample: { en: "Use this example", "hi-Latn": "Ye example use karo" },

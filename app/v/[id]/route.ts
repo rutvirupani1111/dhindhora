@@ -155,7 +155,7 @@ body.docked .shop .acts{display:none}
 .dock .act{flex-direction:column;gap:2px;min-height:58px;padding:4px 2px;font-size:14px;line-height:1.1}
 }
 footer{max-width:1200px;margin:0 auto;padding:8px 16px 28px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:center;color:var(--muted);font-size:14px}
-footer a{color:var(--ink)}
+footer a,footer summary{color:var(--ink);display:inline-flex;align-items:center;min-height:44px;padding:0 4px;cursor:pointer}
 details{max-width:420px}summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 form{display:grid;gap:8px;margin-top:6px}select,textarea{font:500 16px system-ui,sans-serif;padding:10px;border:1px solid #8C8273;border-radius:8px;background:#fff;color:var(--ink);min-height:48px}
 dialog{border:0;border-radius:14px;padding:20px;max-width:min(92vw,380px);color:var(--ink)}dialog::backdrop{background:rgba(27,26,23,.5)}dialog p{margin:0 0 14px;font-size:17px}
@@ -167,7 +167,7 @@ dialog{border:0;border-radius:14px;padding:20px;max-width:min(92vw,380px);color:
 ${ends ? `<p id="ended" class="ended" data-ends="${escHtml(ends)}" hidden>${t.ended} ${escHtml(ends)}</p>` : ""}
 <div class="face"><canvas id="stage" role="img" aria-label="${title}: ${t.video}"></canvas><div class="loading" aria-live="polite">${t.loading}</div></div>
 <div class="ctrl"><button id="pp" type="button" aria-label="${t.play}">${t.play}</button>
-<input id="scrub" type="range" min="0" step="1" value="0" aria-label="${t.time}"><span id="tc" class="tc">0:00.0</span></div>
+<input id="scrub" type="range" min="0" step="1" value="0" aria-label="${t.time}"><span id="tc" class="tc">0:00</span></div>
 ${p.is_demo ? `<p class="note">${t.example}</p>` : ""}</div>
 <div class="side"><section class="shop" aria-label="${t.contact}"><h1 lang="${escHtml(blang)}">${title}</h1>${doc.brief.oneLiner ? `<p lang="${escHtml(blang)}">${desc}</p>` : ""}${addr ? `<p class="addr">${escHtml(addr)}</p>` : ""}${acts ? `<div class="acts">${acts}</div>` : ""}</section></div></main>
 ${acts ? `<nav class="dock" aria-label="${t.contact}">${acts}</nav>` : ""}

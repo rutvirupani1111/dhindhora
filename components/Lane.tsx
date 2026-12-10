@@ -161,7 +161,7 @@ export function Lane({ demos }: { demos: Demo[] }) {
   return (
     <div className="min-h-svh bg-dusk text-chai">
       <header className="flex items-center justify-between gap-2 px-4 py-3 max-w-[1180px] mx-auto">
-        <Link href="/" className="font-display text-[24px] text-chai no-underline min-h-[44px] flex items-center gap-2 whitespace-nowrap" aria-label="Dhindhora home"><span lang="hi">ढिंढोरा</span><span className="hidden min-[420px]:inline font-body font-bold text-[18px]">Dhindhora</span></Link>
+        <Link href="/" className="font-display text-chai no-underline min-h-[44px] flex items-center gap-1.5 min-[420px]:gap-2 whitespace-nowrap" aria-label="Dhindhora home"><span lang="hi" className="text-[20px] min-[420px]:text-[24px]">ढिंढोरा</span><span className="font-body font-bold text-[15px] min-[420px]:text-[18px]">Dhindhora</span></Link>
         <div className="flex items-center gap-2">
           <LangSwitch />
           {me?.kind === "member"
@@ -254,10 +254,10 @@ export function Lane({ demos }: { demos: Demo[] }) {
             <ul className="m-0 p-0 list-none grid gap-4 md:grid-cols-3">
               {demos.map((d) => (
                 <li key={d.id} className="bg-chai text-kohl rounded-xl overflow-hidden flex flex-col">
-                  <div className="aspect-[4/5] bg-kohl"><Preview doc={d.doc} label={d.title} /></div>
-                  <div className="p-3 flex flex-col gap-2">
+                  <div className="aspect-[4/5] bg-kohl overflow-hidden grid place-items-center"><Preview doc={d.doc} label={d.title} /></div>
+                  <div className="p-3 flex flex-col gap-2 flex-1">
                     <p className="m-0 font-bold">{d.title}</p>
-                    <div className="flex gap-2 flex-wrap">
+                    <div className="flex gap-2 flex-wrap mt-auto">
                       <a className="flex-1 min-h-[44px] rounded-lg border-2 border-kohl text-kohl font-bold no-underline flex items-center justify-center px-3" href={`/v/${d.id}`}>{t("watchLink")}</a>
                       <button className="flex-1 min-h-[44px] rounded-lg bg-kohl text-chai font-bold border-0 cursor-pointer px-3" onClick={() => copyExample(d)}>{t("useExample")}</button>
                     </div>

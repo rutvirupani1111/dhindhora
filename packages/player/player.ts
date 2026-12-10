@@ -45,9 +45,8 @@ async function loadFonts(doc: Doc) {
 
 /** m:ss.t, rounded down to the tenth first, so the last frame of a 60 s video reads 1:00.0, never 0:60.0. */
 function fmt(ms: number) {
-  const tenths = Math.max(0, Math.floor(ms / 100));
-  const m = Math.floor(tenths / 600), s = (tenths % 600) / 10;
-  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 }
 
 const ICON = {

@@ -103,42 +103,35 @@ export function frameAt(ctx: Ctx, doc: Doc, t: number, o: FrameOpts) {
   const next = doc.scenes[i + 1];
   if (next && t > end - TRANSITION_MS) {
     const p = easeInOut((t - (end - TRANSITION_MS)) / TRANSITION_MS);
-    const tr = STYLES[o.styleOverride || s.style || doc.style].transition;
-    // the next scene is always drawn at full size; transitions only reveal it
     const drawNext = () => drawSceneLocal(ctx, doc, next, t - (end - TRANSITION_MS), { ...sub, trace: undefined });
-    const pal = palette(o.styleOverride || s.style || doc.style, doc.brief);
     ctx.save();
-    switch (tr) {
-      case "wipe":
-        ctx.beginPath(); ctx.rect(0, 0, W * p, H); ctx.clip(); drawNext();
-        ctx.restore(); ctx.save();
-        ctx.fillStyle = pal.a[0]; ctx.fillRect(W * p - 16, 0, 16, H);
-        break;
-      case "halftone-burn": {
-        ctx.beginPath();
-        const step = 90, r = p * step * 0.75;
-        for (let y = 0; y < H + step; y += step) for (let x = 0; x < W + step; x += step) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
-        ctx.clip(); drawNext(); break;
-      }
-      case "shutter":
-        ctx.beginPath(); ctx.rect(0, 0, W, H * p); ctx.clip(); drawNext();
-        ctx.restore(); ctx.save();
-        ctx.fillStyle = "#8C8A85"; ctx.fillRect(0, H * p - 30, W, 30); ctx.fillStyle = "#77756f"; ctx.fillRect(0, H * p - 8, W, 8);
-        break;
-      case "paper-fold":
-        ctx.beginPath(); ctx.rect(W * (1 - p), 0, W * p, H); ctx.clip(); drawNext();
-        ctx.restore(); ctx.save();
-        ctx.fillStyle = "rgba(20,20,20,.25)"; ctx.fillRect(W * (1 - p) - 14, 0, 14, H);
-        break;
-      case "bulb-flicker":
-        // exactly one flash per transition: never more than 3 a second (photosensitivity)
-        if (p >= 0.5) drawNext();
-        if (p > 0.42 && p < 0.58) { ctx.fillStyle = "rgba(242,183,5,.45)"; ctx.fillRect(0, 0, W, H); }
-        break;
+    // One plain crossfade for every style: no wipe bars, stripes, dot masks or flashes,
+    // so a paused or scrubbed frame never shows a shape drawn across live text.
+    // Scenes set their own alpha, so the next scene is drawn on its own canvas and faded in as one picture.
+    const off = crossfadeCanvas(o.width, o.height);
+    if (off) {
+      const octx = off.getContext("2d") as OffscreenCanvasRenderingContext2D;
+      octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, o.width, o.height);
+      octx.setTransform(o.width / W, 0, 0, o.height / H, 0, 0);
+      octx.textAlign = "left"; octx.textBaseline = "alphabetic"; octx.globalAlpha = 1;
+      drawSceneLocal(octx, doc, next, t - (end - TRANSITION_MS), { ...sub, trace: undefined });
+      ctx.globalAlpha = p;
+      ctx.drawImage(off as unknown as CanvasImageSource, 0, 0, W, H);
+    } else if (p >= 0.5) {
+      drawNext();
     }
     ctx.restore();
   }
   ctx.restore();
+}
+
+let _xf: OffscreenCanvas | null = null;
+function crossfadeCanvas(w: number, h: number): OffscreenCanvas | null {
+  if (typeof OffscreenCanvas === "undefined") return null;
+  w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
+  if (!_xf) _xf = new OffscreenCanvas(w, h);
+  if (_xf.width !== w || _xf.height !== h) { _xf.width = w; _xf.height = h; }
+  return _xf;
 }
 
 /** The project's cover: the first frame, where the first scene is already fully drawn. */

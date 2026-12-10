@@ -493,7 +493,7 @@ function seal(R: R) {
 
 // ---------- 7. Offer price: the old price struck out, the new one on a tag, the saving beside it ----------
 function price(R: R) {
-  const { ctx, p, t, scene, H } = R;
+  const { ctx, p, t, scene } = R;
   drawBlock(R, "head", { alpha: easeOut(prog(t, 0, 350)) });
   const ob = R.lock.blocks._old;
   if (ob) {
@@ -519,10 +519,9 @@ function price(R: R) {
       const fill = "#F2B705";
       ctx.save();
       const cx = x + w / 2, cy = y + h / 2;
-      if (scene.variant === 0) ctx.translate(0, (1 - springOut(q)) * -H * 0.3);
-      else if (scene.variant === 1) { const s = lerp(1.4, 1, easeOut(q)); ctx.translate(cx, cy); ctx.scale(s, s); ctx.translate(-cx, -cy); }
-      else { const s = Math.max(0.03, Math.abs(Math.cos(Math.PI / 2 * (1 - clamp(q * 1.2))))); ctx.translate(cx, cy); ctx.scale(s, 1); ctx.translate(-cx, -cy); }
-      ctx.globalAlpha *= scene.variant === 1 ? clamp(q * 3) : 1;
+      // the tag grows in its own slot and never passes over the heading or the old price
+      if (scene.variant === 2) { const s = Math.max(0.03, Math.abs(Math.cos(Math.PI / 2 * (1 - clamp(q * 1.2))))); ctx.translate(cx, cy); ctx.scale(s, 1); ctx.translate(-cx, -cy); }
+      else { const s = lerp(0.9, 1, easeOut(q)); ctx.translate(cx, cy); ctx.scale(s, s); ctx.translate(-cx, -cy); ctx.globalAlpha *= clamp(q * 2.5); }
       ctx.fillStyle = INK_DARK; rr(ctx, x + 12, y + 12, w, h, 22); ctx.fill();
       ctx.fillStyle = fill; rr(ctx, x, y, w, h, 22); ctx.fill();
       ctx.strokeStyle = INK_DARK; ctx.lineWidth = 4; ctx.stroke();

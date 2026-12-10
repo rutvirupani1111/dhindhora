@@ -160,7 +160,7 @@ export function Studio({ id, initialAt, ai = false }: { id: string; initialAt: A
     : sync === "sending" ? { t: en ? "Saving…" : "Save ho raha…", s: en ? "Saving…" : "Saving…", c: "bg-chai text-kohl" }
     : sync === "failed" ? { t: en ? "Not saved. Retry" : "Save nahi hua. Phir try karo", s: en ? "Retry" : "Retry", c: "bg-mirchi text-chai" }
     : sync === "conflict" ? { t: en ? "Two versions" : "Do version", s: en ? "Two versions" : "Do version", c: "bg-genda text-kohl" }
-    : { t: en ? "Saved on this phone only" : "Sirf is phone pe save", s: en ? "On phone" : "Phone pe", c: "bg-haldi text-kohl" };
+    : { t: en ? "Not saved yet. Press Make video to save" : "Abhi save nahi hua. Video banao dabaiye", s: en ? "Not saved yet" : "Save nahi hua", c: "bg-haldi text-kohl" };
   const waitS = retryAt ? Math.max(0, Math.ceil((retryAt - now) / 1000)) : 0;
 
   const lostSheet = lost && (
@@ -250,7 +250,6 @@ function Steps({ compact, at, made, en, go }: { compact?: boolean; at: At; made:
               ? `min-h-[44px] min-w-[44px] px-2 border-2 border-dusk cursor-pointer flex items-baseline justify-center gap-1 leading-none ${here ? "bg-haldi text-kohl" : locked ? "bg-kohl text-chai/45" : "bg-kohl text-chai"}`
               : `min-h-[52px] min-w-0 px-1 py-1 border-0 border-r-2 last:border-r-0 border-dusk cursor-pointer flex flex-col items-center justify-center leading-tight ${here ? "bg-haldi text-kohl" : locked ? "bg-kohl text-chai/45" : "bg-kohl text-chai"}`}>
             <span className="flex items-baseline gap-1"><span className="step-n">{i + 1}</span><span className="font-bold text-[15px] step-verb">{en ? p.en : p.hi}</span></span>
-            {!compact && locked && i === 1 && <span className="text-[13px] text-chai/80">{en ? "After Make video" : "Video banne ke baad"}</span>}
           </button>
         );
       })}
