@@ -100,6 +100,8 @@
 .chip[aria-pressed="true"] { background: var(--kohl); color: var(--haldi); }
 }
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+/* a few Hindi words in the interface (the language switch) use the phone's own Devanagari font, not a download */
+.deva-ui { font-family: system-ui, "Nirmala UI", "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif; }
 
 /* Lane parallax: CSS scroll-driven where supported, otherwise static. No scroll JS. */
 @supports (animation-timeline: scroll()) {

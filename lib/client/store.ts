@@ -2,6 +2,7 @@
 import { create } from "zustand";
 import type { Doc } from "@/packages/renderer/core";
 import { relayout, setQrEncoder } from "@/packages/renderer/layout";
+import { fontsChanged } from "@/packages/renderer/scenes";
 import { docScripts } from "@/packages/renderer/styles";
 import { encodeQr } from "@/lib/qr";
 import { loadDocFonts, loadScriptFonts, scriptFontsReady } from "./fonts";
@@ -113,8 +114,21 @@ export const useStudio = create<S>((set, get) => {
     async load(id, doc, version, base, meta, opts) {
       // the layout lock measures text with the video fonts, so they must be in before relayout runs;
       // a slow or offline font gives up after 2.5 s rather than holding the studio closed
-      const fonts = Promise.race([loadDocFonts(doc), new Promise((ok) => setTimeout(ok, 2500))]);
+      const all = loadDocFonts(doc);
+      let inTime = false;
+      const fonts = Promise.race([all.then(() => { inTime = true; }), new Promise((ok) => setTimeout(ok, 2500))]);
       const [h] = await Promise.all([idb.getHist(id), fonts]);
+      // fonts that came in after that: every scene was measured with stand-in letters, so it is laid out again with
+      // the real ones and saved, and the link never plays a word wider than its card
+      if (!inTime) all.then(() => {
+        const s = get(); if (!s.doc || s.id !== id) return;
+        fontsChanged();
+        // a chit with no video yet has no layout to redo, so nothing changed and nothing is sent
+        if (!s.doc.scenes.length) return;
+        const doc = relayout({ ...s.doc, scenes: s.doc.scenes.map((x) => ({ ...x, lock: undefined })) }, undefined, Date.now());
+        set({ doc, sync: s.sync === "sent" || s.sync === "idle" ? "local" : s.sync });
+        persist(); schedule();
+      });
       const laid = relayout(doc, undefined, Date.now());
       // a copy the server made (a translation) has no layout yet: lay it out here once and save it, so its link
       // plays the exact lines the studio shows

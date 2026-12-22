@@ -6,7 +6,7 @@ export const RENDERERS: readonly string[] = ["1.0.0", "1.1.0", "1.2.0", "1.3.0"]
  * Bumped whenever the layout maths changes. A lock from an older epoch is laid out again before it is drawn, so a
  * link published before a fix shows the fix too. The build script never rewrites this number.
  */
-export const LAYOUT_EPOCH = 2;
+export const LAYOUT_EPOCH = 3;
 export const FPS = 30;
 export const FRAME_MS = 1000 / FPS;
 

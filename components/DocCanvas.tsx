@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import type { Doc } from "@/packages/renderer/core";
 import { frameAt, totalMs } from "@/packages/renderer/frame";
 import { dims } from "@/packages/renderer/layout";
-import { loadDocFonts } from "@/lib/client/fonts";
+import { loadPreviewFonts } from "@/lib/client/fonts";
 
 const imgCache = new Map<string, HTMLImageElement>();
 function image(hash: string) {
@@ -34,6 +34,8 @@ export function DocCanvas({ doc, t = 0, playing = false, className, detail = 1, 
   doc: Doc; t?: number; playing?: boolean; className?: string; detail?: 0 | 1 | 2; label?: string; onDraw?: () => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  // where a playing preview is: Pause keeps that frame on screen and Play goes on from it, instead of jumping to the start
+  const pos = useRef<number | null>(null);
   const [W, H] = dims(doc.aspect);
   useEffect(() => {
     const c = ref.current; if (!c) return;
@@ -46,12 +48,19 @@ export function DocCanvas({ doc, t = 0, playing = false, className, detail = 1, 
       frameAt(c.getContext("2d")!, doc, time, { width: w, height: h, detail, assets: assetsFor(doc) });
       onDraw?.();
     };
-    loadDocFonts(doc).then(() => {
+    // only the faces this video's own letters need: an English preview downloads no Devanagari file
+    loadPreviewFonts(doc).then(() => {
       if (!alive) return;
       // a still frame paints at once, then once more when its photos and logo have arrived
-      if (!playing) { draw(t); assetsLoaded(doc).then(() => { if (alive) draw(t); }); return; }
+      if (!playing) { const at = pos.current ?? t; draw(at); assetsLoaded(doc).then(() => { if (alive) draw(at); }); return; }
       const total = totalMs(doc) || 1;
-      const loop = (now: number) => { if (!alive) return; if (!start) start = now; draw((now - start) % total); raf = requestAnimationFrame(loop); };
+      const from = pos.current ?? 0;
+      const loop = (now: number) => {
+        if (!alive) return;
+        if (!start) start = now - from;
+        pos.current = (now - start) % total;
+        draw(pos.current); raf = requestAnimationFrame(loop);
+      };
       raf = requestAnimationFrame(loop);
     });
     return () => { alive = false; cancelAnimationFrame(raf); };

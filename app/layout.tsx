@@ -4,10 +4,13 @@ import { Baloo_2, Martian_Mono, Rozha_One, Yatra_One } from "next/font/google";
 import "./globals.css";
 import { Shell } from "@/components/Shell";
 
-const yatra = Yatra_One({ weight: "400", subsets: ["latin", "devanagari"], display: "swap", variable: "--f-yatra", adjustFontFallback: true });
-const rozha = Rozha_One({ weight: "400", subsets: ["latin", "devanagari"], display: "swap", variable: "--f-rozha", adjustFontFallback: true });
-const baloo = Baloo_2({ weight: ["500", "700"], subsets: ["latin", "devanagari"], display: "swap", variable: "--f-baloo", adjustFontFallback: true });
-const martian = Martian_Mono({ weight: "400", subsets: ["latin"], display: "swap", variable: "--f-martian", adjustFontFallback: true });
+// Only the Latin files are preloaded. The Devanagari ones (70 to 115 KB each) are still declared, and a phone fetches one
+// only when a page really shows Hindi letters in that face, so a cheap phone on a slow line is not made to wait for them.
+const yatra = Yatra_One({ weight: "400", subsets: ["latin"], display: "swap", variable: "--f-yatra", adjustFontFallback: true });
+const rozha = Rozha_One({ weight: "400", subsets: ["latin"], display: "swap", variable: "--f-rozha", adjustFontFallback: true });
+const baloo = Baloo_2({ weight: ["500", "700"], subsets: ["latin"], display: "swap", variable: "--f-baloo", adjustFontFallback: true });
+// the mono face only numbers the undo history in the studio
+const martian = Martian_Mono({ weight: "400", subsets: ["latin"], display: "swap", variable: "--f-martian", adjustFontFallback: true, preload: false });
 
 export const metadata: Metadata = {
   title: { default: "Dhindhora: free promo videos for your shop", template: "%s | Dhindhora" },

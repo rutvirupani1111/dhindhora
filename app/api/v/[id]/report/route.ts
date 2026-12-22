@@ -1,4 +1,4 @@
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { getActor } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { bad, checkOrigin, ipKey, json, notFound, rateLimit } from "@/lib/http";
@@ -42,7 +42,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     );
     if (n >= AUTO_HIDE_NETWORKS) {
       await db.query("update projects set hidden_at = now() where id = $1 and hidden_at is null", [id]);
-      revalidatePath(`/v/${id}`); revalidatePath(`/v/${id}/data.json`);
+      revalidatePath(`/v/${id}`); revalidatePath(`/v/${id}/data.json`); revalidateTag("demos", { expire: 0 });
     }
   }
   return json({ ok: true, queued: true });

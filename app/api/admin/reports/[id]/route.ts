@@ -1,4 +1,4 @@
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { z } from "zod";
 import { getActor, isAdmin } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -20,6 +20,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const act = p.data.action;
   if (act === "feature" || act === "unfeature") {
     await db.query("update projects set featured = $2 where id = $1", [id, act === "feature"]);
+    // the home page keeps its examples for an hour; a moderator's change shows there at once
+    revalidateTag("demos", { expire: 0 });
     return json({ ok: true });
   }
   if (act === "reopen" || act === "stay_closed") {
@@ -27,7 +29,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       await db.query("update reports set resolved_at = now(), resolution = 'kept' where project_id = $1 and resolved_at is null", [id]);
       await db.query("update projects set hidden_at = null, appealed_at = null where id = $1", [id]);
     } else await db.query("update projects set appealed_at = null where id = $1", [id]);
-    revalidatePath(`/v/${id}`); revalidatePath(`/v/${id}/data.json`);
+    revalidatePath(`/v/${id}`); revalidatePath(`/v/${id}/data.json`); revalidateTag("demos", { expire: 0 });
     return json({ ok: true });
   }
   const rep = await db.query<{ project_id: string }>("select project_id from reports where id = $1", [Number(id)]);
@@ -44,6 +46,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       [pid],
     );
   }
-  revalidatePath(`/v/${pid}`); revalidatePath(`/v/${pid}/data.json`); revalidatePath(`/api/og/${pid}`);
+  revalidatePath(`/v/${pid}`); revalidatePath(`/v/${pid}/data.json`); revalidatePath(`/api/og/${pid}`); revalidateTag("demos", { expire: 0 });
   return json({ ok: true });
 }

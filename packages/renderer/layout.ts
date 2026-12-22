@@ -235,12 +235,27 @@ type C = { s: number; cap: number; st: StyleId; measure: Measure; fb: number; fd
 type Part = { h: number; w: number; place: (x: number, y: number, w: number, out: Out, h?: number) => void };
 type Node = (c: C, w: number) => Part;
 
-function text(key: string, t: string, kind: Kind, px: number, o: { maxLines?: number; floor?: number; align?: "left" | "center"; w?: number } = {}): Node | null {
+/** Lines that sit side by side (the cards of one scene): all of them are drawn at the size the longest one needs. */
+type Group = { all: string[]; cache: Map<string, number> };
+const group = (all: string[]): Group => ({ all, cache: new Map() });
+function text(key: string, t: string, kind: Kind, px: number, o: { maxLines?: number; floor?: number; align?: "left" | "center"; w?: number; group?: Group } = {}): Node | null {
   if (!t || !t.trim()) return null;
   return (c, w) => {
     const bw = o.w ? Math.min(w, o.w) : w;
     const floor = o.floor ?? (kind === "body" ? c.fb : c.fd);
-    const f = fitText(t, kind, c.st, bw, Math.max(floor, px * c.s), floor, Math.max(1, Math.min(o.maxLines ?? 4, c.cap)), c.measure);
+    const lines = Math.max(1, Math.min(o.maxLines ?? 4, c.cap));
+    let px0 = Math.max(floor, px * c.s);
+    if (o.group) {
+      // every card in a set has the same width, so the size one card's words need is the size for all of them
+      const k = `${c.s}|${lines}|${bw}`;
+      let gp = o.group.cache.get(k);
+      if (gp === undefined) {
+        gp = Math.min(px0, ...o.group.all.filter((s) => s && s.trim()).map((s) => fitText(s, kind, c.st, bw, px0, floor, lines, c.measure).px));
+        o.group.cache.set(k, gp);
+      }
+      px0 = gp;
+    }
+    const f = fitText(t, kind, c.st, bw, px0, floor, lines, c.measure);
     return {
       h: f.h, w: f.w,
       place: (x, y, W, out, H) => {
@@ -402,8 +417,9 @@ function plan(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">, st: St
       const list = cols === 1;
       const px = n === 1 ? pick(84, 76, 80) : n <= 3 ? pick(62, 54, 56) : pick(50, 42, 46);
       const icon = n === 1 ? 120 : list ? 86 : 76;
+      const g = group(Array.from({ length: n }, (_, i) => T("p" + i)));
       const cards = Array.from({ length: n }, (_, i) => {
-        const t = text("p" + i, T("p" + i), "body", px, { maxLines: 4, align: list ? "left" : "center" }) || space("e" + i, 1);
+        const t = text("p" + i, T("p" + i), "body", px, { maxLines: 4, align: list ? "left" : "center", group: g }) || space("e" + i, 1);
         return box("card" + i, 34, list ? iconRow("icon" + i, icon, t, 30) : column([space("icon" + i, icon, { square: true, minH: 44 }), t], 22), { padX: 38 });
       });
       return { region: S, node: grid(cards, cols, wide ? 40 : 34) };
@@ -414,9 +430,12 @@ function plan(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">, st: St
       const cols = n === 1 ? 1 : n === 2 ? (wide ? 2 : 1) : n === 3 ? (wide ? 3 : 1) : 2;
       const vpx = n === 1 ? pick(230, 200, 220) : n === 2 ? pick(170, 120, 170) : n === 3 ? pick(130, 92, 130) : pick(120, 104, 120);
       const lpx = n === 1 ? pick(64, 56, 60) : n === 2 ? pick(54, 46, 52) : pick(46, 40, 44);
-      const cells = (nums.length ? nums : [null]).map((num, i) => box("cell" + i, n >= 3 ? 26 : 38, column([
-        text("_v" + i, num ? formatNumber(num, num.value, b.lang) : "0", "num", vpx, { maxLines: 1 }),
-        text("lab" + i, T("lab" + i), "body", lpx, { maxLines: 3 }),
+      const list = nums.length ? nums : [null];
+      const gv = group(list.map((num) => (num ? formatNumber(num, num.value, b.lang) : "0")));
+      const gl = group(list.map((_, i) => T("lab" + i)));
+      const cells = list.map((num, i) => box("cell" + i, n >= 3 ? 26 : 38, column([
+        text("_v" + i, gv.all[i], "num", vpx, { maxLines: 1, group: gv }),
+        text("lab" + i, T("lab" + i), "body", lpx, { maxLines: 3, group: gl }),
       ], 10)));
       const one = n === 1 ? (wide ? S.w * 0.62 : S.w * 0.9) : undefined;
       return { region: S, node: one ? box("wrap", 0, grid(cells, 1, 0), { w: one }) : grid(cells, cols, 36) };
@@ -457,8 +476,9 @@ function plan(scene: Scene, doc: Pick<Doc, "brief" | "aspect" | "style">, st: St
         node: column([
           text("head", T("head"), "display", pick(92, 78, 84), { maxLines: 2 }),
           text("_old", f.oldS, "num", pick(170, 132, 150), { maxLines: 1, w: S.w * 0.8 }),
-          f.newS ? box("tag", 34, column([text("tag", T("tag"), "body", pick(54, 46, 50), { maxLines: 2 }), text("_new", f.newS, "num", pick(184, 150, 160), { maxLines: 1 })], 4), { w: tagW, padX: 44 }) : null,
-          f.pct ? box("badge", 14, text("_pct", `${f.pct}% ${labelsFor(b).off}`, "body", pick(56, 48, 50), { maxLines: 1 })!, { fit: true, w: tagW, padX: 34 }) : null,
+          // "Only" and the saving are read at a glance on a phone, so neither is ever smaller than about 6% of the frame's width
+          f.newS ? box("tag", 34, column([text("tag", T("tag"), "body", pick(70, 64, 66), { maxLines: 2, floor: pick(62, 56, 58) }), text("_new", f.newS, "num", pick(184, 150, 160), { maxLines: 1 })], 6), { w: tagW, padX: 44 }) : null,
+          f.pct ? box("badge", 16, text("_pct", `${f.pct}% ${labelsFor(b).off}`, "body", pick(70, 64, 66), { maxLines: 1, floor: pick(56, 52, 54) })!, { fit: true, w: tagW, padX: 36 }) : null,
         ], 34),
       };
     }

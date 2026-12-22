@@ -1,31 +1,19 @@
 // Vanilla share-page player. No React. Plays the video live from the inlined JSON doc.
 import { frameAt, totalMs, coverTime } from "../renderer/frame";
+import { fontsChanged } from "../renderer/scenes";
 import { istToday, migrate, type Doc } from "../renderer/core";
 import { relayout } from "../renderer/layout";
-import { SCRIPT_MANIFEST, docScripts, fontFiles } from "../renderer/styles";
+import { FONT_MANIFEST, SCRIPT_MANIFEST, covers, docChars, docScripts, fontFiles } from "../renderer/styles";
 import { dims } from "../renderer/layout";
 
 const $ = (id: string) => document.getElementById(id);
 type Face = { file: string; weight: string; unicodeRange: string };
 
-/** Every character the video can draw: the brief, the scene words and the labels. */
-function docChars(doc: Doc) {
-  const b = doc.brief;
-  const s = [b.name, b.oneLiner, b.cta.text, b.cta.phone || "", b.cta.address || "", ...b.points.map((p) => p.text), ...b.numbers.map((n) => n.label + n.suffix),
-    ...Object.values(b.labels || {}), ...doc.scenes.flatMap((x) => Object.values(x.text)), "0123456789₹%+,.: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ…-"].join("");
-  return new Set(Array.from(s).map((c) => c.codePointAt(0)!));
-}
-function covers(range: string, chars: Set<number>) {
-  const spans = range.split(",").map((r) => r.trim().replace(/^U\+/i, "").split("-").map((h) => parseInt(h, 16)));
-  for (const c of chars) for (const [a, z] of spans) if (c >= a && c <= (z ?? a)) return true;
-  return false;
-}
-
 /** Loads only the font files the doc's letters need: a Latin-only video downloads no Devanagari file. */
 async function loadFonts(doc: Doc) {
   const scripts = docScripts(doc);
   const get = (u: string) => fetch(u).then((r) => r.json()).catch(() => ({}));
-  const [base, extra] = await Promise.all([get("/f/fonts.json"), scripts.length ? get(SCRIPT_MANIFEST) : Promise.resolve({})]);
+  const [base, extra] = await Promise.all([get(FONT_MANIFEST), scripts.length ? get(SCRIPT_MANIFEST) : Promise.resolve({})]);
   const manifest: Record<string, Face[]> = { ...base, ...extra };
   const styles = new Set([doc.style, ...doc.scenes.map((s) => s.style).filter(Boolean)]);
   const fams = new Set<string>();
@@ -40,10 +28,13 @@ async function loadFonts(doc: Doc) {
       loads.push(ff.load().catch(() => null));
     }
   });
-  await Promise.race([Promise.all(loads), new Promise((r) => setTimeout(r, 4000))]);
+  const all = Promise.all(loads).then(() => undefined);
+  // on a slow line the video starts after 4 s with stand-in letters, and is laid out again once the real fonts are in
+  const inTime = await Promise.race([all.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]);
+  return inTime ? null : { done: all };
 }
 
-/** m:ss.t, rounded down to the tenth first, so the last frame of a 60 s video reads 1:00.0, never 0:60.0. */
+/** m:ss, rounded down to the whole second, so the last frame of a 60 s video reads 0:59 / 1:00, never 0:60. */
 function fmt(ms: number) {
   const secs = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
@@ -70,11 +61,13 @@ async function main() {
   size();
   const assets: { logo?: HTMLImageElement; photos: Record<string, HTMLImageElement> } = { photos: {} };
   const pic = async (hash: string) => { const img = new Image(); img.src = "/api/logos/" + hash; await img.decode().catch(() => null); return img; };
+  const fonts = loadFonts(doc);
   await Promise.all([
     doc.brief.logo?.hash ? pic(doc.brief.logo.hash).then((img) => { assets.logo = img; }) : null,
     ...(doc.brief.photos || []).map((ph) => pic(ph.hash).then((img) => { assets.photos[ph.hash] = img; })),
-    loadFonts(doc),
+    fonts,
   ]);
+  const late = await fonts;
   // a link published before a layout fix is laid out again here, with the real fonts, so it shows the fix too
   doc = relayout(doc);
   const today = istToday();
@@ -138,6 +131,13 @@ async function main() {
   document.body.classList.add("ready");
   setBtn("play");
   draw();
+  // the words were measured with stand-in letters: once the real fonts arrive, every scene is laid out again with them,
+  // so no word can run past its card
+  late?.done.then(() => {
+    fontsChanged();
+    doc = relayout({ ...doc, scenes: doc.scenes.map((s) => (s.lock ? { ...s, lock: { ...s.lock, ep: -1 } } : s)) });
+    draw();
+  });
   if (!calm) { t = 0; play(); }
 }
 main();

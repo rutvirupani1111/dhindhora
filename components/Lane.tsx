@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Doc } from "@/packages/renderer/core";
 import { RENDERER_VERSION } from "@/packages/renderer/core";
 import { textOn } from "@/packages/renderer/styles";
@@ -29,29 +29,90 @@ export function LangSwitch() {
   return (
     <div className="flex border-2 border-chai rounded-lg overflow-hidden" role="group" aria-label="Language / भाषा">
       <button className={`min-h-[40px] px-2.5 text-[15px] font-bold border-0 cursor-pointer ${lang === "en" ? "bg-chai text-kohl" : "bg-transparent text-chai"}`} aria-pressed={lang === "en"} onClick={() => setLang("en")}>English</button>
-      <button className={`min-h-[40px] px-2.5 text-[15px] font-bold border-0 cursor-pointer ${lang !== "en" ? "bg-chai text-kohl" : "bg-transparent text-chai"}`} aria-pressed={lang !== "en"} onClick={() => setLang("hi-Latn")} lang="hi">हिंदी</button>
+      {/* the phone's own Hindi font: two letters are not worth a 100 KB download on every visit */}
+      <button className={`deva-ui min-h-[40px] px-2.5 text-[15px] font-bold border-0 cursor-pointer ${lang !== "en" ? "bg-chai text-kohl" : "bg-transparent text-chai"}`} aria-pressed={lang !== "en"} onClick={() => setLang("hi-Latn")} lang="hi">हिंदी</button>
     </div>
   );
 }
 
-/** A video preview that stays still until asked: a visible Play / Pause button, never a shutter to lift. */
-function Preview({ doc, label, autoPlay = false }: { doc: Doc; label: string; autoPlay?: boolean }) {
-  const { calm, t } = useShell();
+/** Whether a preview plays: on its own only where asked (the top of the page), and never when the phone asks for less motion. */
+function usePlaying(autoPlay: boolean) {
+  const { calm } = useShell();
   const [playing, setPlaying] = useState(false);
   // reduce motion is known only after the first paint: a preview that started before then stops again
   useEffect(() => { setPlaying(autoPlay && !calm); }, [autoPlay, calm]);
+  return [playing, () => setPlaying((p) => !p)] as const;
+}
+
+/** Play and Pause sit in the strip under a video, so nothing is ever drawn over the video itself. */
+function PlayToggle({ playing, onToggle, label, onDark = false }: { playing: boolean; onToggle: () => void; label: string; onDark?: boolean }) {
+  const { t } = useShell();
   return (
-    <div className="relative w-full h-full bg-kohl grid place-items-center">
+    <button type="button" onClick={onToggle} aria-label={`${playing ? t("pause") : t("play")}: ${label}`}
+      className={`shrink-0 min-h-[44px] px-3 rounded-lg border-2 bg-transparent font-bold text-[15px] cursor-pointer flex items-center gap-1.5 ${onDark ? "border-chai text-chai" : "border-kohl text-kohl"}`}>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d={playing ? "M6 5h4v14H6zM14 5h4v14h-4z" : "M7 5v14l12-7z"} /></svg>
+      {playing ? t("pause") : t("play")}
+    </button>
+  );
+}
+
+/** A video preview that stays still until asked. It is drawn only once it comes near the screen, so the examples
+ *  further down cost a slow phone nothing while the top of the page loads. Tapping the video plays or pauses it too. */
+function Preview({ doc, label, playing, onToggle }: { doc: Doc; label: string; playing: boolean; onToggle: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || near) return;
+    if (typeof IntersectionObserver === "undefined") { setNear(true); return; }
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { setNear(true); io.disconnect(); } }, { rootMargin: "200px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near]);
+  return (
+    <div ref={ref} className="w-full h-full bg-kohl grid place-items-center cursor-pointer" onClick={onToggle}>
       {/* a tall video fills the height of its box, a square or wide one its width: never cropped */}
       <div className={doc.aspect === "9:16" ? "h-full max-w-full" : "w-full max-h-full"} style={{ aspectRatio: doc.aspect.replace(":", "/") }}>
-        <DocCanvas doc={doc} t={0} playing={playing} detail={1} label={label} />
+        {near && <DocCanvas doc={doc} t={0} playing={playing} detail={1} label={label} />}
       </div>
-      <button className="absolute left-2 bottom-2 min-h-[44px] px-3 rounded-lg bg-kohl/85 text-chai border-2 border-chai font-bold text-[15px] cursor-pointer flex items-center gap-1.5"
-        onClick={() => setPlaying((p) => !p)} aria-label={`${playing ? t("pause") : t("play")}: ${label}`}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d={playing ? "M6 5h4v14H6zM14 5h4v14h-4z" : "M7 5v14l12-7z"} /></svg>
-        {playing ? t("pause") : t("play")}
-      </button>
     </div>
+  );
+}
+
+/** The example at the top of the page: it plays on its own, with its name and Pause under it. */
+function HeroVideo({ demo }: { demo: Demo }) {
+  const [playing, toggle] = usePlaying(true);
+  return (
+    <figure className="m-0 justify-self-center w-[min(100%,300px)] md:w-[min(100%,340px)]">
+      <div className="rounded-2xl overflow-hidden border-4 border-kohl" style={{ aspectRatio: demo.doc.aspect.replace(":", "/") }}>
+        <Preview doc={demo.doc} label={demo.title} playing={playing} onToggle={toggle} />
+      </div>
+      <figcaption className="mt-2 flex items-center justify-between gap-3">
+        <span className="min-w-0 text-[15px] text-chai/85 break-words">{demo.title}</span>
+        <PlayToggle playing={playing} onToggle={toggle} label={demo.title} onDark />
+      </figcaption>
+    </figure>
+  );
+}
+
+/** One example in the list: the same size box for every shape of video, then its name, Play, Watch and Use this example. */
+function ExampleCard({ demo, onUse }: { demo: Demo; onUse: () => void }) {
+  const { t } = useShell();
+  const [playing, toggle] = usePlaying(false);
+  return (
+    <li className="bg-chai text-kohl rounded-xl overflow-hidden flex flex-col">
+      <div className="aspect-[4/5] bg-kohl overflow-hidden"><Preview doc={demo.doc} label={demo.title} playing={playing} onToggle={toggle} /></div>
+      <div className="p-3 flex flex-col gap-3 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <p className="m-0 font-bold min-w-0 break-words">{demo.title}</p>
+          <PlayToggle playing={playing} onToggle={toggle} label={demo.title} />
+        </div>
+        <div className="flex gap-2 flex-wrap mt-auto">
+          <a className="flex-1 min-h-[44px] rounded-lg border-2 border-kohl text-kohl font-bold no-underline flex items-center justify-center px-3" href={`/v/${demo.id}`}>{t("watchLink")}</a>
+          <button className="flex-1 min-h-[44px] rounded-lg bg-kohl text-chai font-bold border-0 cursor-pointer px-3" onClick={onUse}>{t("useExample")}</button>
+        </div>
+      </div>
+    </li>
   );
 }
 
@@ -180,14 +241,7 @@ export function Lane({ demos }: { demos: Demo[] }) {
               {hero && <button className="min-h-[52px] px-6 rounded-xl bg-transparent text-chai font-bold text-[18px] border-2 border-chai cursor-pointer" onClick={watchExample}>{t("watch")}</button>}
             </div>
           </div>
-          {hero && (
-            <figure className="m-0 justify-self-center w-[min(100%,300px)] md:w-[min(100%,340px)]">
-              <div className="rounded-2xl overflow-hidden border-4 border-kohl" style={{ aspectRatio: hero.doc.aspect.replace(":", "/") }}>
-                <Preview doc={hero.doc} label={hero.title} autoPlay />
-              </div>
-              <figcaption className="mt-2 text-center text-[15px] text-chai/85">{hero.title}</figcaption>
-            </figure>
-          )}
+          {hero && <HeroVideo demo={hero} />}
         </section>
 
         <section className="mt-12" aria-labelledby="how">
@@ -252,18 +306,7 @@ export function Lane({ demos }: { demos: Demo[] }) {
             <h2 id="ex-h" className="font-display text-[26px] m-0">{t("examples")}</h2>
             <p className="mt-1 mb-4 text-chai/85">{t("exampleNote")}</p>
             <ul className="m-0 p-0 list-none grid gap-4 md:grid-cols-3">
-              {demos.map((d) => (
-                <li key={d.id} className="bg-chai text-kohl rounded-xl overflow-hidden flex flex-col">
-                  <div className="aspect-[4/5] bg-kohl overflow-hidden grid place-items-center"><Preview doc={d.doc} label={d.title} /></div>
-                  <div className="p-3 flex flex-col gap-2 flex-1">
-                    <p className="m-0 font-bold">{d.title}</p>
-                    <div className="flex gap-2 flex-wrap mt-auto">
-                      <a className="flex-1 min-h-[44px] rounded-lg border-2 border-kohl text-kohl font-bold no-underline flex items-center justify-center px-3" href={`/v/${d.id}`}>{t("watchLink")}</a>
-                      <button className="flex-1 min-h-[44px] rounded-lg bg-kohl text-chai font-bold border-0 cursor-pointer px-3" onClick={() => copyExample(d)}>{t("useExample")}</button>
-                    </div>
-                  </div>
-                </li>
-              ))}
+              {demos.map((d) => <ExampleCard key={d.id} demo={d} onUse={() => copyExample(d)} />)}
             </ul>
           </section>
         )}

@@ -98,40 +98,50 @@ export function frameAt(ctx: Ctx, doc: Doc, t: number, o: FrameOpts) {
   const local = (k: number) => t - st[k] + (k > 0 ? TRANSITION_MS : 0);
   const today = o.todayISO || istToday();
   const sub = { detail, assets, styleOverride: o.styleOverride, measure: o.measure, today, trace: o.trace };
-  drawSceneLocal(ctx, doc, s, local(i), { ...sub, first: i === 0 });
   const end = st[i] + s.durMs;
   const next = doc.scenes[i + 1];
-  if (next && t > end - TRANSITION_MS) {
-    const p = easeInOut((t - (end - TRANSITION_MS)) / TRANSITION_MS);
-    const drawNext = () => drawSceneLocal(ctx, doc, next, t - (end - TRANSITION_MS), { ...sub, trace: undefined });
-    ctx.save();
-    // One plain crossfade for every style: no wipe bars, stripes, dot masks or flashes,
-    // so a paused or scrubbed frame never shows a shape drawn across live text.
-    // Scenes set their own alpha, so the next scene is drawn on its own canvas and faded in as one picture.
-    const off = crossfadeCanvas(o.width, o.height);
-    if (off) {
-      const octx = off.getContext("2d") as OffscreenCanvasRenderingContext2D;
-      octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, o.width, o.height);
-      octx.setTransform(o.width / W, 0, 0, o.height / H, 0, 0);
-      octx.textAlign = "left"; octx.textBaseline = "alphabetic"; octx.globalAlpha = 1;
-      drawSceneLocal(octx, doc, next, t - (end - TRANSITION_MS), { ...sub, trace: undefined });
-      ctx.globalAlpha = p;
-      ctx.drawImage(off as unknown as CanvasImageSource, 0, 0, W, H);
-    } else if (p >= 0.5) {
-      drawNext();
+  // A dip, not a crossfade: this scene's words and cards fade down to the bare board, then the next scene's fade
+  // up from it. Only one scene is ever drawn, so a paused or scrubbed frame never shows one scene's words or cards
+  // across the other's. Without OffscreenCanvas it is a plain cut at the midpoint.
+  const p = next && t > end - TRANSITION_MS ? clamp((t - (end - TRANSITION_MS)) / TRANSITION_MS) : -1;
+  const into = p >= 0.5;
+  if (into) drawSceneLocal(ctx, doc, next!, t - (end - TRANSITION_MS), sub);
+  else drawSceneLocal(ctx, doc, s, local(i), { ...sub, first: i === 0 });
+  if (p >= 0) {
+    const veil = into ? 1 - easeInOut((p - 0.5) * 2) : easeInOut(p * 2);
+    const board = boardPlate(doc, o.styleOverride || (into ? next! : s).style || doc.style, o.width, o.height, detail);
+    if (board && veil > 0) {
+      ctx.save();
+      ctx.globalAlpha = veil;
+      ctx.drawImage(board as unknown as CanvasImageSource, 0, 0, W, H);
+      ctx.restore();
     }
-    ctx.restore();
   }
   ctx.restore();
 }
 
-let _xf: OffscreenCanvas | null = null;
-function crossfadeCanvas(w: number, h: number): OffscreenCanvas | null {
+/**
+ * The bare board of a style: its ground, texture and border, drawn exactly as a scene draws them. Laid over a scene
+ * at some opacity it fades that scene's words and cards, and leaves the board itself unchanged.
+ */
+const plates = new Map<string, OffscreenCanvas>();
+function boardPlate(doc: Doc, st: StyleId, w: number, h: number, detail: 0 | 1 | 2): OffscreenCanvas | null {
   if (typeof OffscreenCanvas === "undefined") return null;
   w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
-  if (!_xf) _xf = new OffscreenCanvas(w, h);
-  if (_xf.width !== w || _xf.height !== h) { _xf.width = w; _xf.height = h; }
-  return _xf;
+  const key = [st, doc.aspect, (doc.brief.colors || []).join(","), w, h, detail].join("|");
+  const hit = plates.get(key);
+  if (hit) return hit;
+  const [W, H] = dims(doc.aspect);
+  const c = new OffscreenCanvas(w, h);
+  const x = c.getContext("2d") as OffscreenCanvasRenderingContext2D | null;
+  if (!x) return null;
+  x.setTransform(w / W, 0, 0, h / H, 0, 0);
+  const R = { ctx: x, W, H, p: palette(st, doc.brief), detail } as unknown as R;
+  background(R);
+  border(R);
+  if (plates.size >= 6) plates.clear();
+  plates.set(key, c);
+  return c;
 }
 
 /** The project's cover: the first frame, where the first scene is already fully drawn. */

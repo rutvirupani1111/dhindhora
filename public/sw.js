@@ -4,7 +4,7 @@
 // API calls are never cached: saves queue in IndexedDB and the page retries them.
 const SHELL = "dh-shell-v2";
 const ASSETS = "dh-assets-v3";
-const PRECACHE = ["/", "/f/fonts.json", "/icon.svg", "/manifest.webmanifest"];
+const PRECACHE = ["/", "/f/fonts-2.json", "/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(PRECACHE)).catch(() => undefined).then(() => self.skipWaiting()));

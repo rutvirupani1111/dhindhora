@@ -2,7 +2,7 @@
 // Each scene draws the shapes and words its layout lock placed; nothing is positioned here that the lock did not
 // measure, so no word can leave its card or land on another.
 import type { Box, Brief, LayoutLock, Scene, TextBlock } from "./core";
-import { INK_DARK, INK_LIGHT, backOut, clamp, contrast, daysUntil, easeInOut, easeOut, fnv1a, formatNumber, graphemesSafe, lerp, mulberry32, prog, springOut } from "./core";
+import { INK_DARK, INK_LIGHT, clamp, contrast, daysUntil, easeInOut, easeOut, fnv1a, formatNumber, graphemesSafe, lerp, mulberry32, prog } from "./core";
 import { LINE_H, dims, fontString, lineWidth, padFor, safeArea, sceneNumbers, scenePhoto, scenePoints, type Measure, type Rect } from "./layout";
 import { FALLBACK, textOn, type Palette } from "./styles";
 
@@ -169,6 +169,8 @@ export function border(R: R) {
 }
 
 const baseK = new Map<string, number>();
+/** Forgets what was measured with stand-in letters, once the real fonts have arrived. */
+export function fontsChanged() { baseK.clear(); }
 /** Where the baseline sits in a line box, from the font's own ascent and descent, so every script stays centred. */
 function baselineK(ctx: Ctx, font: string) {
   const hit = baseK.get(font); if (hit !== undefined) return hit;
@@ -205,7 +207,10 @@ export function drawTB(R: R, b: TextBlock | undefined, o: DrawOpts = {}, key = "
     ctx.translate(cx, cy); ctx.scale(o.scale, o.scale); ctx.translate(-cx, -cy);
   }
   ctx.translate(o.dx ?? 0, o.dy ?? 0);
-  ctx.beginPath(); ctx.rect(bx - 6, by - 6, bw + 12, bh + 12); ctx.clip();
+  // the clip only stops a word that did not fit; it leaves room above and below the line box for Hindi's stacked
+  // letters (ड्डू, द्ध) and matras, and at each end for a last letter whose ink reaches past its own width (काजू)
+  const vpad = Math.max(6, b.px * 0.4), hpad = Math.max(6, b.px * 0.25);
+  ctx.beginPath(); ctx.rect(bx - hpad, by - vpad, bw + 2 * hpad, bh + 2 * vpad); ctx.clip();
   ctx.font = font;
   ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
   const measure: Measure = (f, t) => { ctx.font = f; return { w: ctx.measureText(t).width, asc: 0, desc: 0 }; };
@@ -282,19 +287,20 @@ function icon(R: R, b: Box | undefined, fill: string, i: number) {
 
 // ---------- 1. Title ----------
 function shutter(R: R) {
-  const { ctx, W, H, p, t, scene } = R;
+  const { ctx, p, t, scene } = R;
   const v = scene.variant;
   const head = R.lock.blocks.head;
   const n = head ? head.lines.join(" ").split(/\s+/).length : 1;
   const per = Math.min(140, 560 / Math.max(1, n));
-  const start = v === 0 ? 380 : 100;
+  const start = 100;
+  // each word fades in where it will stay: it never grows past its own size or crosses another line
   drawBlock(R, "head", {
     emphasis: scene.text.em || "",
     wordFx: (i) => {
-      const q = prog(t, start + i * per, v === 1 ? 260 : 380);
-      if (v === 1) return { a: q > 0 ? 1 : 0, dy: 0, s: lerp(1.8, 1, backOut(q)) };
+      const q = easeOut(prog(t, start + i * per, v === 1 ? 300 : 380));
+      if (v === 1) return { a: q, dy: 0, s: lerp(0.88, 1, q) };
       if (v === 2) return { a: q, dy: 0, s: 1 };
-      return { a: q > 0 ? 1 : 0, dy: (1 - easeOut(q)) * 60, s: 1 };
+      return { a: q, dy: (1 - q) * 28, s: 1 };
     },
   });
   const rule = rect(R, "rule");
@@ -306,42 +312,45 @@ function shutter(R: R) {
     ctx.fillRect(x + (w * (1 - q)) / 2, y, w * q, h);
   }
   const sq = easeOut(prog(t, subStart, 420));
-  drawBlock(R, "sub", { alpha: sq, dy: (1 - sq) * 30 });
-  if (v === 0) {
-    // a steel shutter rolls up off the board, uncovering the words
-    const roll = easeInOut(prog(t, 0, 650));
-    if (roll < 1) {
-      const top = -H * roll, ribH = 34;
-      for (let y = 0; y < H; y += ribH) {
-        ctx.fillStyle = "#8C8A85"; ctx.fillRect(0, top + y, W, ribH - 4);
-        ctx.fillStyle = "#77756f"; ctx.fillRect(0, top + y + ribH - 4, W, 2);
-      }
-    }
-  } else if (v === 2) {
-    const q = easeInOut(prog(t, start, 800));
-    if (q < 1) { ctx.fillStyle = p.a[0]; ctx.fillRect(lerp(-W * 0.1, W, q), 0, 18, H); }
-  }
+  drawBlock(R, "sub", { alpha: sq, dy: (1 - sq) * 20 });
 }
 
 // ---------- 2. Highlights: one card per good thing (kite and magazine) ----------
+/** The clear space between card i and the nearest card above or below it in the same column. */
+function room(R: R, i: number, n: number) {
+  const a = rect(R, "card" + i); if (!a) return 0;
+  let gap = Infinity;
+  for (let j = 0; j < n; j++) {
+    const b = j === i ? undefined : rect(R, "card" + j);
+    if (!b || b[0] >= a[0] + a[2] || a[0] >= b[0] + b[2]) continue;
+    gap = Math.min(gap, b[1] >= a[1] + a[3] ? b[1] - (a[1] + a[3]) : a[1] >= b[1] + b[3] ? a[1] - (b[1] + b[3]) : 0);
+  }
+  return gap;
+}
 function points(R: R) {
-  const { ctx, t, scene, W, H } = R;
+  const { ctx, t, scene } = R;
   const n = Math.max(1, scenePoints(scene, R.brief).length);
   const stagger = Math.min(230, 900 / n);
   const mag = scene.type === "magazine";
+  const v = scene.variant;
   for (let i = 0; i < n; i++) {
     const cb = rect(R, "card" + i); if (!cb) continue;
-    const q = prog(t, 150 + i * stagger, 620);
+    const q = prog(t, 150 + i * stagger, 520);
     if (q <= 0) continue;
     const e = easeOut(q);
     const fill = cardFill(R, i);
     const [x, y, w, h] = cb;
     ctx.save();
-    let a = 1;
-    if (!mag && scene.variant === 0) ctx.translate((1 - e) * (i % 2 ? 1 : -1) * W * 0.6, 0);
-    else if (!mag && scene.variant === 1) ctx.translate(0, (1 - springOut(q)) * -H * 0.35);
-    else if ((!mag && scene.variant === 2) || (mag && scene.variant === 0)) { ctx.translate(0, (1 - e) * 80); a = e; }
-    else { const s = mag && scene.variant === 2 ? Math.max(0.02, Math.abs(Math.cos((1 - e) * Math.PI / 2))) : lerp(0.85, 1, backOut(q)); const cx = x + w / 2, cy = y + h / 2; ctx.translate(cx, cy); ctx.scale(s, mag && scene.variant === 2 ? 1 : s); ctx.translate(-cx, -cy); a = clamp(q * 2); }
+    // every card comes in at its own place: a short rise or drop while it fades in, a slight grow, or a page turn.
+    // The move is shorter than the gap between cards (less the card's shadow) and never bounces past it, so no card
+    // crosses another.
+    const cx = x + w / 2, cy = y + h / 2;
+    const move = Math.min(24, Math.max(0, room(R, i, n) - 14));
+    let a = e;
+    if (!mag && v === 0) ctx.translate(0, (1 - e) * move);
+    else if (!mag && v === 1) ctx.translate(0, (1 - e) * -move);
+    else if (mag && v === 2) { const s = Math.max(0.02, Math.cos((1 - e) * Math.PI / 2)); ctx.translate(cx, cy); ctx.scale(s, 1); ctx.translate(-cx, -cy); a = clamp(q * 2); }
+    else { const s = lerp(0.94, 1, e); ctx.translate(cx, cy); ctx.scale(s, s); ctx.translate(-cx, -cy); }
     ctx.globalAlpha *= a;
     card(R, cb, fill, i);
     icon(R, rect(R, "icon" + i), fill, i);
@@ -356,14 +365,16 @@ function meter(R: R) {
   const nums = sceneNumbers(scene, brief);
   nums.forEach((num, i) => {
     const cb = rect(R, "cell" + i); if (!cb) return;
-    const pop = backOut(prog(t, i * 180, 450));
+    const pop = easeOut(prog(t, i * 180, 450));
     if (pop <= 0) return;
     const v = scene.variant;
     const fill = v === 1 ? INK_DARK : v === 2 ? p.a[i % 3] : cardFill(R, i);
     const [x, y, w, h] = cb;
     ctx.save();
-    const cx = x + w / 2, cy = y + h / 2;
-    ctx.translate(cx, cy); ctx.scale(pop, pop); ctx.translate(-cx, -cy);
+    // grows to its own size and no further, so it never covers the next cell
+    const cx = x + w / 2, cy = y + h / 2, s = lerp(0.9, 1, pop);
+    ctx.translate(cx, cy); ctx.scale(s, s); ctx.translate(-cx, -cy);
+    ctx.globalAlpha *= pop;
     card(R, cb, fill, i);
     const q = easeOut(prog(t, 200 + i * 180, 1100));
     const shown = formatNumber(num, num.value * q, brief.lang);
@@ -404,13 +415,15 @@ function ladoo(R: R) {
 
 // ---------- 5. Order online: a generic phone showing the shop's page ----------
 function phone(R: R) {
-  const { ctx, p, t, scene, H } = R;
+  const { ctx, p, t, scene } = R;
   const pb = rect(R, "phone");
   if (pb) {
     const [x, y, w, h] = pb;
     const enter = easeOut(prog(t, 0, 600));
     ctx.save();
-    ctx.translate(0, (1 - enter) * H * 0.4);
+    // the phone rises a little into its own place as it fades in; it never passes over the words beside it
+    ctx.translate(0, (1 - enter) * 40);
+    ctx.globalAlpha *= enter;
     ctx.fillStyle = INK_DARK; rr(ctx, x + 12, y + 12, w, h, w * 0.12); ctx.fill();
     ctx.fillStyle = "#2a2926"; rr(ctx, x, y, w, h, w * 0.12); ctx.fill();
     const m = w * 0.06;
@@ -424,21 +437,26 @@ function phone(R: R) {
     const rh = Math.min(90, (rowsBottom - rowsTop - 32) / 3);
     for (let k = 0; k < 3; k++) {
       const q = easeOut(prog(t, 350 + k * 140, 360));
-      const yy = rowsTop + k * (rh + 16) + (scene.variant === 1 ? (1 - q) * 40 : 0);
-      ctx.globalAlpha = q;
+      const yy = rowsTop + k * (rh + 16) + (scene.variant === 1 ? (1 - q) * 16 : 0);
+      ctx.save();
+      ctx.globalAlpha *= q;
       ctx.fillStyle = k % 2 ? "#EADBC0" : "#F1E3C9"; rr(ctx, x + m + 16, yy, w - 2 * m - 32, rh, 12); ctx.fill();
       ctx.fillStyle = p.a[(k + 1) % 3]; ctx.beginPath(); ctx.arc(x + m + 16 + rh / 2, yy + rh / 2, rh * 0.26, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = "#cdbb98"; rr(ctx, x + m + 16 + rh, yy + rh * 0.36, (w - 2 * m - 32 - rh) * 0.7, rh * 0.28, 6); ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.restore();
     }
     if (cta) {
+      if (scene.variant === 2) {
+        // a soft ring spreads from behind the button once; the button and its words are drawn over it
+        const q = prog(t, 900, 500);
+        if (q > 0 && q < 1) {
+          ctx.save(); ctx.globalAlpha *= 1 - q; ctx.strokeStyle = p.a[0]; ctx.lineWidth = 6;
+          rr(ctx, cta[0] - q * 18, cta[1] - q * 18, cta[2] + q * 36, cta[3] + q * 36, cta[3] / 2 + q * 18); ctx.stroke(); ctx.restore();
+        }
+      }
       ctx.fillStyle = "#F2B705"; rr(ctx, cta[0], cta[1], cta[2], cta[3], cta[3] / 2); ctx.fill();
       ctx.strokeStyle = INK_DARK; ctx.lineWidth = 4; ctx.stroke();
       drawBlock(R, "_pc", { bg: "#F2B705", color: INK_DARK });
-      if (scene.variant === 2) {
-        const q = prog(t, 900, 500);
-        if (q > 0 && q < 1) { ctx.strokeStyle = p.a[0]; ctx.lineWidth = 6; ctx.globalAlpha = 1 - q; ctx.beginPath(); ctx.arc(cta[0] + cta[2] / 2, cta[1] + cta[3] / 2, 20 + q * 60, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1; }
-      }
     }
     ctx.restore();
   }
@@ -455,13 +473,16 @@ function seal(R: R) {
     const [x, y, w] = sb, rad = w / 2, cx = x + rad, cy = y + rad;
     const v = scene.variant;
     let s = 1, rot = 0, a = 1;
-    if (v === 0) { const q = prog(t, 0, 420); s = lerp(2.2, 1, easeInOut(q)); a = q > 0 ? 1 : 0; }
-    else if (v === 1) { const q = springOut(prog(t, 0, 900)); s = q; rot = (1 - q) * -1.2; }
+    // the seal settles into its own circle before the name below it appears, and never grows past it
+    if (v === 0) { const q = easeOut(prog(t, 0, 420)); s = lerp(0.8, 1, q); a = q; }
+    else if (v === 1) { const q = easeOut(prog(t, 0, 600)); s = lerp(0.6, 1, q); rot = (1 - q) * -0.8; a = q; }
     else {
+      // bulbs light one by one around a slightly smaller seal, all inside the seal's own square, so none reaches the name
+      s = 0.82;
       for (let k = 0; k < 16; k++) {
         const ang = (k / 16) * Math.PI * 2;
         ctx.fillStyle = t > k * 50 ? "#F2B705" : "#5b5346";
-        ctx.beginPath(); ctx.arc(cx + Math.cos(ang) * rad * 1.14, cy + Math.sin(ang) * rad * 1.14, Math.max(8, rad * 0.05), 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx + Math.cos(ang) * rad * 0.92, cy + Math.sin(ang) * rad * 0.92, Math.max(6, rad * 0.05), 0, Math.PI * 2); ctx.fill();
       }
     }
     ctx.save(); ctx.globalAlpha = a; ctx.translate(cx, cy); ctx.rotate(rot); ctx.scale(Math.max(0.01, s), Math.max(0.01, s));
@@ -533,13 +554,15 @@ function price(R: R) {
   }
   const bb = rect(R, "badge");
   if (bb) {
-    const q = backOut(prog(t, 1000, 380));
+    const q = easeOut(prog(t, 1000, 380));
     if (q > 0) {
       const [x, y, w, h] = bb;
       const fill = p.a[0] === "#F2B705" ? "#D7261E" : p.a[0];
       ctx.save();
-      const cx = x + w / 2, cy = y + h / 2;
-      ctx.translate(cx, cy); ctx.scale(q, q); ctx.translate(-cx, -cy);
+      // the saving grows in its own slot under the tag, never past its size
+      const cx = x + w / 2, cy = y + h / 2, s = lerp(0.85, 1, q);
+      ctx.translate(cx, cy); ctx.scale(s, s); ctx.translate(-cx, -cy);
+      ctx.globalAlpha *= q;
       ctx.fillStyle = INK_DARK; rr(ctx, x + 8, y + 8, w, h, h / 2); ctx.fill();
       ctx.fillStyle = fill; rr(ctx, x, y, w, h, h / 2); ctx.fill();
       drawBlock(R, "_pct", { bg: fill, color: INK_LIGHT });
@@ -583,6 +606,8 @@ function countdown(R: R) {
         ctx.fillStyle = fill; rr(ctx, x, y0, cw, ch, 16); ctx.fill();
         if (scene.variant === 1) { ctx.fillStyle = p.a[0]; rr(ctx, x, y0, cw, ch * 0.18, 16); ctx.fill(); ctx.fillRect(x, y0 + ch * 0.09, cw, ch * 0.09); }
         ctx.strokeStyle = p.s.id === "neon" ? p.a[1] : INK_LIGHT; ctx.globalAlpha = 0.25; ctx.lineWidth = 2; rr(ctx, x, y0, cw, ch, 16); ctx.stroke(); ctx.globalAlpha = 1;
+        // the flip card's seam sits on the card, behind the digit, so it never crosses the number
+        if (scene.variant === 0 && q > 0) { ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(x, y0 + ch / 2 - 2, cw, 4); }
       }
       const px = ch * 0.66;
       ctx.font = `400 ${px}px 'Rozha One',${FALLBACK},serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -591,7 +616,6 @@ function countdown(R: R) {
       ctx.translate(x + cw / 2, y0 + ch / 2 + (scene.variant === 1 ? ch * 0.08 : 0)); ctx.scale(1, sy); ctx.globalAlpha = scene.variant === 0 ? (q > 0 ? 1 : 0) : easeOut(q);
       ctx.fillText(digit, 0, px * 0.05);
       ctx.restore();
-      if (scene.variant === 0 && q > 0) { ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(x, y0 + ch / 2 - 2, cw, 4); }
     });
   }
   drawBlock(R, "label", { alpha: easeOut(prog(t, 600, 400)) });
@@ -655,16 +679,18 @@ function endCard(R: R) {
  * or tilt), and when the brief has an offer a yellow stamp with the new price lands inside the frame's corner.
  */
 function photo(R: R) {
-  const { ctx, p, t, dur, scene, brief, H } = R;
+  const { ctx, p, t, dur, scene, brief } = R;
   const { photo: ph } = scenePhoto(scene, brief);
   const img = ph ? R.assets.photos?.[ph.hash] : null;
   const fb = rect(R, "frame");
   if (fb) {
     const [fx, fy, fw, fh] = fb;
-    const drop = springOut(prog(t, 0, 700));
+    const drop = easeOut(prog(t, 0, 600));
     const dir = R.rng() < 0.5 ? -1 : 1;
     ctx.save();
-    ctx.translate(0, (1 - drop) * -H * 0.4);
+    // the frame settles into its own place as it fades in; it never passes over the caption
+    ctx.translate(0, (1 - drop) * -30);
+    ctx.globalAlpha *= drop;
     const m = Math.max(20, Math.min(fw, fh) * 0.05);
     ctx.fillStyle = INK_DARK; ctx.fillRect(fx + 14, fy + 14, fw, fh);
     ctx.fillStyle = p.a[0]; ctx.fillRect(fx, fy, fw, fh);
@@ -695,7 +721,7 @@ function photo(R: R) {
     ctx.restore();
     const o = brief.offer;
     if (o?.newPrice != null && o.oldPrice != null && o.newPrice < o.oldPrice) {
-      const sq = backOut(prog(t, 650, 380));
+      const sq = easeOut(prog(t, 650, 380));
       if (sq > 0) {
         const r = Math.min(iw, ih) * 0.2;
         const sx = ix + iw - r - 12, sy = iy + ih - r - 12;

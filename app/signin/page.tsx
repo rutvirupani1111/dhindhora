@@ -11,14 +11,14 @@ const TX = {
     name: "Your name", email: "Email", pw: "Password (at least 8 characters)", toSignup: "New here? Create an account", toSignin: "Already have an account? Sign in",
     failed: "That did not work. Please check your email and password.", back: "Back to home",
     noReset: "There is no password reset yet, so keep your password somewhere safe.",
-    forgot: "Forgot your password? Password reset is not available yet, so it cannot be recovered. You can still make videos without signing in, or create a new account.",
+    forgot: "Forgot your password? There is no password reset yet. Links you have already shared keep working, and you can make new videos without signing in.",
   },
   "hi-Latn": {
     signin: "Sign in", signup: "Account banaiye", why: "Sign in kijiye taaki phone badalne pe bhi video na khoyein. Is phone pe bane video aapke account mein aa jayenge.",
     name: "Aapka naam", email: "Email", pw: "Password (kam se kam 8 akshar)", toSignup: "Naye hain? Account banaiye", toSignin: "Account hai? Sign in kijiye",
     failed: "Nahi hua. Email aur password dobara dekhiye.", back: "Home pe wapas",
     noReset: "Abhi password reset nahi hai, isliye password sambhaal ke rakhiye.",
-    forgot: "Password bhool gaye? Abhi reset nahi hota, isliye woh wapas nahi mil sakta. Aap bina sign in ke video bana sakte hain, ya naya account banaiye.",
+    forgot: "Password bhool gaye? Abhi password reset nahi hai. Jo link aap bhej chuke hain woh chalte rahenge, aur naye video bina sign in ke bana sakte hain.",
   },
 } as const;
 

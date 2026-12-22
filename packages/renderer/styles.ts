@@ -1,5 +1,5 @@
 import type { Brief, Doc, Script, StyleId } from "./core";
-import { ensureContrast, isHex, regionalScript } from "./core";
+import { ensureContrast, isHex, labelsFor, regionalScript } from "./core";
 
 export type Transition = "wipe" | "halftone-burn" | "shutter" | "paper-fold" | "bulb-flicker";
 export type Style = {
@@ -95,6 +95,26 @@ export const SCRIPT_FONTS: Record<Regional, { baloo: string; hind?: string }> = 
 };
 /** Their own manifest, with a version in the name: everything under /f/ is cached as immutable for a year. */
 export const SCRIPT_MANIFEST = "/f/scripts-1.json";
+/**
+ * The video fonts' manifest. The rupee sign has a tiny file of its own in every family, so a price never pulls in a
+ * whole Devanagari file, and Baloo 2 is one variable file for every weight.
+ */
+export const FONT_MANIFEST = "/f/fonts-2.json";
+
+/** Every character a doc can draw: its words, the words scenes add by themselves, and the signs of numbers and prices. */
+export function docChars(doc: Pick<Doc, "brief" | "scenes">): Set<number> {
+  const b = doc.brief;
+  const s = [b.name, b.oneLiner, b.cta.text, b.cta.phone || "", b.cta.address || "", ...b.points.map((p) => p.text), ...b.numbers.map((n) => n.label + n.suffix),
+    ...Object.values(labelsFor(b)), ...doc.scenes.flatMap((x) => Object.values(x.text)), "0123456789₹%+,.: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ…-"].join("");
+  return new Set(Array.from(s).map((c) => c.codePointAt(0)!));
+}
+/** Whether a font face's unicode-range holds any of these characters. A face without a range holds everything. */
+export function covers(range: string, chars: Set<number>) {
+  if (!range) return true;
+  const spans = range.split(",").map((r) => r.trim().replace(/^U\+/i, "").split("-").map((h) => parseInt(h, 16)));
+  for (const c of chars) for (const [a, z] of spans) if (c >= a && c <= (z ?? a)) return true;
+  return false;
+}
 /** Every regional family after Baloo 2 in a font stack, so a line in any script finds its letters wherever it is drawn. */
 export const FALLBACK = "'Baloo 2'," + Object.values(SCRIPT_FONTS).map((f) => `'${f.baloo}'`).join(",");
 
